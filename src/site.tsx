@@ -13,7 +13,7 @@ import {
   purrlixAuthHeaders, setPurrlixSessionToken, TrackOrderPage,
 } from './payment';
 
-const DISCORD = 'https://discord.gg/AgUQrhjzvr';
+const DISCORD = 'https://discord.gg/2D8Q9WTzTT';
 const EXCHANGE_DATE = '25 Nov 2026';
 
 type View = 'home' | 'minecraft' | 'vps' | 'bots' | 'free' | 'checkout' | 'track-order' | 'login' | 'register' | 'account' | 'admin' | 'set-password';
@@ -111,8 +111,8 @@ const botRuntimes: Array<{ id: BotRuntime; label: string; detail: string }> = [
 
 const titles: Record<View, { title: string; description: string }> = {
   home: { title: 'Purrlix — Hosting, Built to Rise', description: 'Minecraft, VPS and bot hosting from Purrlix. Claim free 1 GB RAM bot hosting through Discord.' },
-  minecraft: { title: 'Minecraft Server Hosting Plans | Purrlix', description: 'Compare Purrlix reseller Minecraft plans by node tier, location, RAM, CPU and storage.' },
-  vps: { title: 'VPS Hosting in India | Purrlix', description: 'Compare Premium VPS plans in Mumbai and Budget VPS plans in India, USA, and Thailand.' },
+  minecraft: { title: 'Minecraft Server Hosting Plans | Purrlix', description: 'Compare Purrlix reseller Minecraft plans by node tier, location, RAM, CPU and storage. Order via Discord.' },
+  vps: { title: 'VPS Hosting — India, USA & Mumbai | Purrlix', description: 'Compare Premium VPS plans in Mumbai (Intel Xeon Gold 6138) and Budget VPS plans in India (Intel Xeon v2) and USA (Intel Platinum 8160). Thailand is out of stock. Order via Discord.' },
   bots: { title: 'Discord Bot Hosting | Purrlix', description: 'America-based Intel Platinum 8160 bot hosting plans from Purrlix.' },
   free: { title: 'Free Bot Hosting — 1 GB RAM | Purrlix', description: 'Claim free 1 GB RAM bot hosting through Purrlix Discord. Node.js, Python and Java support.' },
   checkout: { title: 'Checkout | Purrlix', description: 'Complete your Purrlix hosting order with automated UPI or Crypto payment.' },
@@ -244,7 +244,8 @@ function QuickBuilder({ addToCart, displayCurrency }: { addToCart: (line: CartSe
     if (value === 'Cloud VPS') { setVpsGroup('premium'); setLocation('Mumbai, India'); }
   };
   const selectNode = (value: MinecraftTier) => { setNode(value); setTier(minecraftPlans[value].names[0]); setLocation(minecraftPlans[value].locations[0]); };
-  const placeOptions = service === 'Minecraft' ? minecraft.locations : vpsGroup === 'budget' ? ['India', 'USA', 'Thailand'] : ['Mumbai, India'];
+  const placeOptions = service === 'Minecraft' ? minecraft.locations : vpsGroup === 'budget' ? ['India', 'USA'] : ['Mumbai, India'];
+  const vpsCpuLabel = vpsGroup === 'premium' ? 'Intel Xeon Gold 6138' : location === 'USA' ? 'Intel Platinum 8160' : 'Intel Xeon v2';
   const minecraftFee = node === 'deluxe' ? 100 : 50;
   const price = service === 'Minecraft' ? minecraftPriceInr(minecraft.prices[mcIndex], minecraftFee) : service === 'Cloud VPS' ? (vpsGroup === 'budget' ? vps.budget : vps.regular) : botPlan.price;
   const sourceCurrency: CartCurrency = 'INR';
@@ -276,8 +277,8 @@ function QuickBuilder({ addToCart, displayCurrency }: { addToCart: (line: CartSe
     {service === 'Cloud VPS' && <><div className="qb-segment" aria-label="VPS plan group"><button className={vpsGroup === 'premium' ? 'selected' : ''} onClick={() => { setVpsGroup('premium'); setTier('Core'); setLocation('Mumbai, India'); }}>Premium VPS</button><button className={vpsGroup === 'budget' ? 'selected' : ''} onClick={() => { setVpsGroup('budget'); setTier('Core'); setLocation('India'); }}>Budget VPS</button></div><label className="qb-label">Plan<select value={tier} onChange={(e) => setTier(e.target.value)}>{vpsPlans.map((plan) => <option key={plan.name}>{plan.name}</option>)}</select></label><label className="qb-label">Location<select value={location} onChange={(e) => setLocation(e.target.value)}>{placeOptions.map((place) => <option key={place} value={place}>{place}</option>)}</select></label></>}
     {service === 'Bot Hosting' && <><label className="qb-label">Plan<select value={tier} onChange={(e) => setTier(e.target.value)}>{botPlans.map((plan) => <option key={plan.name}>{plan.name}</option>)}</select></label><label className="qb-label">Bot runtime / language<select value={botRuntime} onChange={(e) => setBotRuntime(e.target.value as BotRuntime)}>{botRuntimes.map((rt) => <option key={rt.id} value={rt.id}>{rt.label} ({rt.detail})</option>)}</select></label><div className="qb-hardware"><Cpu size={14} /> <LocationFlag place="America" /> America <span>·</span> {botRuntime} <span>·</span> Intel Platinum 8160</div><div className="qb-spec-grid"><span><b>{botPlan.ram} GB</b><small>MEMORY</small></span><span><b>{botPlan.cpu}%</b><small>CPU</small></span><span><b>{botPlan.disk} GB</b><small>STORAGE</small></span></div></>}
     {service === 'Minecraft' && <><div className="qb-hardware"><MapPin size={14} /> <LocationFlag place={location} /> {location}<span>·</span>{minecraft.cpu}</div><div className="qb-spec-grid"><span><b>{mcResource[0]} GB</b><small>MEMORY</small></span><span><b>{mcResource[1]}%</b><small>CPU</small></span><span><b>{mcResource[2]} GB</b><small>STORAGE</small></span></div></>}
-    {service === 'Cloud VPS' && <><div className="qb-hardware"><MapPin size={14} /> <LocationFlag place={location} /> {location}<span>·</span>{vps.ram} GB · {vps.cores} cores · {vps.disk} GB NVMe</div><div className="qb-spec-grid"><span><b>{vps.ram} GB</b><small>MEMORY</small></span><span><b>{vps.cores}</b><small>CPU CORES</small></span><span><b>{vps.disk} GB</b><small>NVMe</small></span></div></>}
-    <div className="qb-footer"><div><small>MONTHLY PRICE</small><strong>{money(displayCurrency, convertAmount(price, sourceCurrency, displayCurrency))}<span>/mo</span></strong></div><button className="button button-fire" onClick={() => addToCart(selection)}><Plus size={15} /> Add to cart</button></div>
+    {service === 'Cloud VPS' && <><div className="qb-hardware"><MapPin size={14} /> <LocationFlag place={location} /> {location}<span>·</span>{vpsCpuLabel}<span>·</span>{vps.ram} GB NVMe</div><div className="qb-spec-grid"><span><b>{vps.ram} GB</b><small>MEMORY</small></span><span><b>{vps.cores}</b><small>CPU CORES</small></span><span><b>{vps.disk} GB</b><small>NVMe</small></span></div></>}
+    <div className="qb-footer"><div><small>MONTHLY PRICE</small><strong>{money(displayCurrency, convertAmount(price, sourceCurrency, displayCurrency))}<span>/mo</span></strong></div>{service === 'Bot Hosting' ? <button className="button button-fire" onClick={() => addToCart(selection)}><Plus size={15} /> Add to cart</button> : <a className="button button-fire" href={DISCORD} target="_blank" rel="noreferrer">Order on Discord <ArrowUpRight size={15} /></a>}</div>
   </div>;
 }
 
@@ -320,8 +321,8 @@ function Home({ navigate, addToCart, displayCurrency }: { navigate: (v: View) =>
     <Stats />
     <section className="section page-width" id="services"><SectionHeading eyebrow="PURRLIX HOSTING GRID" title="Choose what you’re building on." note="Select a service card to open its plans, locations, and specifications." />
       <div className="service-index">
-        <ServiceRow index="01" accent="game" icon={<Gamepad2 />} label="GAME SERVERS" title="Minecraft hosting" copy="Budget, Performance and Deluxe reseller plans, with locations and resources shown before you choose." from={`${money(displayCurrency, convertAmount(minecraftPriceInr(0.99, 50), 'INR', displayCurrency))} / month`} action="Compare Minecraft plans" onClick={() => navigate('minecraft')} />
-        <ServiceRow index="02" accent="compute" icon={<ServerIcon />} label="VIRTUAL MACHINES" title="Premium & Budget VPS" copy="Premium hardware in Mumbai, or Budget VPS across India, USA and Thailand." from={`${money(displayCurrency, convertAmount(550, 'INR', displayCurrency))} / month`} action="Explore VPS regions" onClick={() => navigate('vps')} />
+        <ServiceRow index="01" accent="game" icon={<Gamepad2 />} label="GAME SERVERS" title="Minecraft hosting" copy="Budget, Performance and Deluxe reseller plans — compare specs here and order through Discord." from={`${money(displayCurrency, convertAmount(minecraftPriceInr(0.99, 50), 'INR', displayCurrency))} / month`} action="Compare Minecraft plans" onClick={() => navigate('minecraft')} />
+        <ServiceRow index="02" accent="compute" icon={<ServerIcon />} label="VIRTUAL MACHINES" title="Premium & Budget VPS" copy="Premium hardware in Mumbai, or Budget VPS in India (Intel Xeon v2) and USA (Intel Platinum 8160) — Thailand out of stock. Order via Discord." from={`${money(displayCurrency, convertAmount(550, 'INR', displayCurrency))} / month`} action="Explore VPS regions" onClick={() => navigate('vps')} />
         <ServiceRow index="03" accent="bots" icon={<Bot />} label="DISCORD AUTOMATION" title="Bot hosting" copy="America-based Intel Platinum 8160 hosting with clear monthly plans and resources." from={`${money(displayCurrency, convertAmount(59, 'INR', displayCurrency))} / month`} action="See bot hosting" onClick={() => navigate('bots')} />
       </div>
     </section>
@@ -358,7 +359,8 @@ function LocationLab() {
     { id: 'mc-performance', label: 'Minecraft · Performance', location: 'Noida, India', processor: 'AMD EPYC 7K62', network: 'Not specified' },
     { id: 'mc-deluxe', label: 'Minecraft · Deluxe', location: 'USA · Netherlands', processor: 'Top-end Ryzen', network: 'Not specified' },
     { id: 'vps-mumbai', label: 'Premium VPS · Mumbai', location: 'Mumbai, India', processor: 'Intel Xeon Gold 6138', network: '1 Gbps' },
-    { id: 'vps-budget', label: 'Budget VPS · India / USA / Thailand', location: 'India · USA · Thailand', processor: 'Intel Xeon v2', network: '200 Mbps to 1 Gbps' },
+    { id: 'vps-budget-india', label: 'Budget VPS · India', location: 'India', processor: 'Intel Xeon v2', network: '200 Mbps to 1 Gbps' },
+    { id: 'vps-budget-usa', label: 'Budget VPS · USA', location: 'USA', processor: 'Intel Platinum 8160', network: '200 Mbps to 1 Gbps' },
     { id: 'bots', label: 'Bot Hosting', location: 'America', processor: 'Intel Platinum 8160', network: 'Not specified' },
   ];
   const [active, setActive] = useState(profiles[0].id);
@@ -372,17 +374,18 @@ function LocationLab() {
 }
 
 function Steps() {
-  const steps = [['01', 'Pick a service', 'Compare the Minecraft, VPS, and bot hosting plans.'], ['02', 'Configure your plan', 'Choose a location, then review the listed resources and price.'], ['03', 'Review your order', 'Check the plan and monthly total in your on-site cart.']];
-  return <section className="section page-width"><SectionHeading eyebrow="GET STARTED" title="From plan to order review." /><div className="step-grid">{steps.map(([no, title, copy], i) => <article className="step reveal" key={no}><div className="step-number">{no}</div><div className="step-line"><span style={{ animationDelay: `${i * 0.3}s` }} /></div><h3>{title}</h3><p>{copy}</p></article>)}</div></section>;
+  const steps = [['01', 'Pick a service', 'Compare the Minecraft, VPS, and bot hosting plans.'], ['02', 'Configure your plan', 'Choose a location, then review the listed resources and price.'], ['03', 'Order on-site or Discord', 'Buy Bot Hosting directly on-site, or open a Discord ticket for Minecraft and VPS plans.']];
+  return <section className="section page-width"><SectionHeading eyebrow="GET STARTED" title="From plan to deployment." /><div className="step-grid">{steps.map(([no, title, copy], i) => <article className="step reveal" key={no}><div className="step-number">{no}</div><div className="step-line"><span style={{ animationDelay: `${i * 0.3}s` }} /></div><h3>{title}</h3><p>{copy}</p></article>)}</div></section>;
 }
 
 function Faq() {
   const [query, setQuery] = useState('');
   const faqs = [
     ['Are Minecraft monthly prices shown as totals?', 'Yes. Displayed monthly prices include the applicable ₹50 Budget or Performance addition, or ₹100 Deluxe addition.'],
+    ['How do I buy Minecraft servers or Cloud VPS plans?', 'Minecraft servers and Cloud VPS plans can only be ordered through our Discord server (https://discord.gg/2D8Q9WTzTT). Paid Bot Hosting is purchased directly on-site.'],
     ['How do I get the free bot plan?', 'Join the Purrlix Discord and request the free 1 GB RAM bot hosting offer.'],
     ['Are the Minecraft servers operated by Purrlix?', 'Purrlix resells the listed Minecraft plans. The servers run on supplier infrastructure.'],
-    ['Where are the VPS locations?', 'Premium VPS is in Mumbai. Budget VPS locations are India, USA, and Thailand.'],
+    ['Where are the VPS locations and CPUs?', 'Premium VPS is in Mumbai (Intel Xeon Gold 6138). Budget VPS is available in India (Intel Xeon v2) and USA (Intel Platinum 8160). Thailand is currently out of stock.'],
     ['Where are paid bot servers located?', 'Paid bot hosting is in America and uses Intel Platinum 8160 processors.'],
   ];
   const filtered = faqs.filter(([question, answer]) => `${question} ${answer}`.toLowerCase().includes(query.toLowerCase()));
@@ -416,7 +419,7 @@ function CartDrawer({ open, lines, displayCurrency, onClose, onChange, onRemove,
   if (!open) return null;
   const hasPrimaryPlan = lines.some((l) => l.service !== 'Add-on');
   return <div className="drawer-backdrop" onClick={onClose}><aside className="cart-drawer" role="dialog" aria-modal="true" aria-label="Shopping cart" onClick={(event) => event.stopPropagation()}><div className="drawer-head"><div><span className="section-kicker">PURRLIX ORDER</span><h2>Your cart <small>{lines.reduce((count, line) => count + line.quantity, 0)}</small></h2></div><button onClick={onClose} aria-label="Close cart"><X /></button></div><div className="drawer-lines">{lines.length === 0 && <div className="cart-empty"><ShoppingCart /><h3>Your cart is empty.</h3><p>Choose a plan to build your order.</p></div>}{lines.map((line) => <article className="cart-line" key={line.key}><div className="cart-line-top"><span className="cart-service-label">{line.service}</span><button onClick={() => onRemove(line.key)} aria-label={`Remove ${line.title}`}><Trash2 /></button></div><h3>{line.title}</h3><p><MapPin /> {line.location} <span>·</span> Monthly</p>{line.options?.map((option) => <small className="cart-option" key={option}>{option}</small>)}<div className="cart-line-bottom"><strong>{money(displayCurrency, convertAmount(line.price, line.currency, displayCurrency))}<small>/mo</small></strong><div className="quantity-control"><button onClick={() => onChange(line.key, -1)} aria-label={`Reduce ${line.title} quantity`}><Minus /></button><b>{line.quantity}</b><button onClick={() => onChange(line.key, 1)} aria-label={`Increase ${line.title} quantity`}><Plus /></button></div></div></article>)}
-  </div><div className="drawer-summary"><CartTotals lines={lines} displayCurrency={displayCurrency} /><button className="button button-fire button-large" disabled={!hasPrimaryPlan} onClick={onCheckout}>Proceed to Checkout <ArrowRight size={16} /></button><a className="drawer-continue" href="#minecraft" onClick={(event) => { event.preventDefault(); onClose(); }}>Continue browsing plans</a></div></aside></div>;
+  </div><div className="drawer-summary"><CartTotals lines={lines} displayCurrency={displayCurrency} /><button className="button button-fire button-large" disabled={!hasPrimaryPlan} onClick={onCheckout}>Proceed to Checkout <ArrowRight size={16} /></button><a className="drawer-continue" href="#bots" onClick={(event) => { event.preventDefault(); onClose(); }}>Continue browsing Bot Hosting</a></div></aside></div>;
 }
 
 function getCheckoutItemSpecs(line: CartLine): { ram: string; cpu: string; storage: string; processor: string } {
@@ -432,7 +435,10 @@ function getCheckoutItemSpecs(line: CartLine): { ram: string; cpu: string; stora
   if (serviceLower.includes('vps')) {
     const vps = vpsPlans.find((v) => v.name.toLowerCase() === titleClean.toLowerCase());
     if (vps) {
-      return { ram: `${vps.ram} GB`, cpu: `${vps.cores} vCPU`, storage: `${vps.disk} GB NVMe`, processor: serviceLower.includes('budget') ? 'Budget KVM Node' : 'High-Clock KVM' };
+      const processor = serviceLower.includes('budget')
+        ? (line.location.toLowerCase().includes('usa') ? 'Intel Platinum 8160' : 'Intel Xeon v2')
+        : 'Intel Xeon Gold 6138';
+      return { ram: `${vps.ram} GB`, cpu: `${vps.cores} vCPU`, storage: `${vps.disk} GB NVMe`, processor };
     }
   }
   for (const tier of Object.values(minecraftPlans)) {
@@ -450,7 +456,7 @@ function getCheckoutAllowedLocations(line: CartLine): string[] {
   if (s.includes('budget') && s.includes('minecraft')) return minecraftPlans.budget.locations;
   if (s.includes('performance') && s.includes('minecraft')) return minecraftPlans.performance.locations;
   if (s.includes('deluxe') && s.includes('minecraft')) return minecraftPlans.deluxe.locations;
-  if (s.includes('budget') && s.includes('vps')) return ['India', 'USA', 'Thailand'];
+  if (s.includes('budget') && s.includes('vps')) return ['India', 'USA'];
   if (s.includes('premium') && s.includes('vps')) return ['Mumbai, India'];
   return [line.location];
 }
@@ -460,6 +466,7 @@ function CheckoutPage({
   displayCurrency,
   authUser,
   onUpdateLine,
+  onRequireAuth,
   onAuthenticated,
   onOrderCreated,
   onBack,
@@ -468,18 +475,17 @@ function CheckoutPage({
   displayCurrency: DisplayCurrency;
   authUser: AuthUser | null;
   onUpdateLine: (lineKey: string, patch: Partial<CartLine>) => void;
+  onRequireAuth: (authMode: 'login' | 'register') => void;
   onAuthenticated: (user: AuthUser) => void;
   onOrderCreated: (order: PaymentOrderPayload) => void;
   onBack: () => void;
 }) {
   const [customerName, setCustomerName] = useState(() => authUser?.name || '');
-  const [customerEmail, setCustomerEmail] = useState(() => authUser?.billingEmail || authUser?.email || '');
+  const [checkoutStep, setCheckoutStep] = useState<'review' | 'verify-code'>('review');
   const [code, setCode] = useState('');
   const [sendingCode, setSendingCode] = useState(false);
   const [verifyingCode, setVerifyingCode] = useState(false);
   const [codeMessage, setCodeMessage] = useState('');
-  const [verificationToken, setVerificationToken] = useState('');
-  const [verifiedEmail, setVerifiedEmail] = useState('');
   const [couponInput, setCouponInput] = useState(() => {
     try { return localStorage.getItem('purrlix-coupon-code') || ''; } catch { return ''; }
   });
@@ -496,7 +502,6 @@ function CheckoutPage({
   useEffect(() => {
     if (authUser) {
       setCustomerName((prev) => prev || authUser.name || authUser.email.split('@')[0]);
-      setCustomerEmail((prev) => prev || authUser.billingEmail || authUser.email);
     }
   }, [authUser]);
 
@@ -510,8 +515,7 @@ function CheckoutPage({
       .catch(() => {});
   }, [paymentMethod]);
 
-  const normalizedEmail = customerEmail.trim().toLowerCase();
-  const isEmailVerified = Boolean(verificationToken && verifiedEmail && verifiedEmail === normalizedEmail);
+  const accountEmail = (authUser?.email || '').trim().toLowerCase();
   const hasPrimaryPlan = lines.some((l) => l.service !== 'Add-on');
   const hasBotPlan = lines.some((l) => l.service.toLowerCase().includes('bot'));
   const hasManualPlan = lines.some((l) => l.service !== 'Add-on' && !l.service.toLowerCase().includes('bot'));
@@ -595,81 +599,84 @@ function CheckoutPage({
     }
   }, [hasPrimaryPlan]);
 
-  const sendVerificationCode = async () => {
-    setError('');
-    setCodeMessage('');
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
-      setError('Enter a valid Gmail address first.');
-      return;
+  const sendOrderVerificationCode = async () => {
+    if (!authUser || !accountEmail) {
+      onRequireAuth('register');
+      return false;
     }
     setSendingCode(true);
+    setError('');
+    setCodeMessage('');
     try {
       const response = await fetch('/api/checkout/send-code', {
         method: 'POST',
         credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: normalizedEmail }),
+        headers: purrlixAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({}),
       });
-      const result = await response.json() as { message?: string; error?: string };
+      const result = await response.json() as { email?: string; message?: string; error?: string };
       if (!response.ok) throw new Error(result.error || 'Could not send verification code.');
-      setCodeMessage(result.message || `Verification code & password setup link sent to ${normalizedEmail}.`);
+      setCodeMessage(result.message || `6-digit verification code sent to ${accountEmail}.`);
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not send Gmail verification code.');
+      return false;
     } finally {
       setSendingCode(false);
-    }
-  };
-
-  const verifyCheckoutCode = async () => {
-    setError('');
-    setCodeMessage('');
-    if (!/^\d{6}$/.test(code.trim())) {
-      setError('Enter the 6-digit code sent to your Gmail.');
-      return;
-    }
-    setVerifyingCode(true);
-    try {
-      const response = await fetch('/api/checkout/verify-code', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: purrlixAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-          email: normalizedEmail,
-          code: code.trim(),
-          name: customerName.trim() || normalizedEmail.split('@')[0],
-        }),
-      });
-      const result = await response.json() as {
-        verificationToken?: string;
-        email?: string;
-        user?: AuthUser;
-        sessionToken?: string;
-        error?: string;
-      };
-      if (!response.ok || !result.verificationToken) throw new Error(result.error || 'Invalid verification code.');
-      setVerificationToken(result.verificationToken);
-      setVerifiedEmail(result.email || normalizedEmail);
-      setCodeMessage('Gmail verified! Invoice & Panel password link will go here after payment.');
-      if (result.user) {
-        if (result.sessionToken) setPurrlixSessionToken(result.sessionToken);
-        onAuthenticated(result.user);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to verify Gmail code.');
-    } finally {
-      setVerifyingCode(false);
     }
   };
 
   const startPayment = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!hasPrimaryPlan) { setError('Add at least one hosting plan first.'); return; }
+    if (!authUser || !accountEmail) {
+      onRequireAuth('register');
+      return;
+    }
     if (!customerName.trim()) { setError('Enter your name for your invoice.'); return; }
-    if (!isEmailVerified) { setError('Verify your Gmail with the 6-digit code before purchasing.'); return; }
+    setCode('');
+    const sent = await sendOrderVerificationCode();
+    if (sent) {
+      setCheckoutStep('verify-code');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const verifyCodeAndCreateOrder = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!authUser || !accountEmail) { onRequireAuth('login'); return; }
+    if (!/^\d{6}$/.test(code.trim())) {
+      setError('Enter the 6-digit verification code sent to your signup Gmail.');
+      return;
+    }
+    setVerifyingCode(true);
     setBusy(true);
     setError('');
     try {
-      const response = await fetch('/api/orders', {
+      const verifyResp = await fetch('/api/checkout/verify-code', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: purrlixAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          code: code.trim(),
+          name: customerName.trim() || accountEmail.split('@')[0],
+        }),
+      });
+      const verifyResult = await verifyResp.json() as {
+        verificationToken?: string;
+        user?: AuthUser;
+        sessionToken?: string;
+        error?: string;
+      };
+      if (!verifyResp.ok || !verifyResult.verificationToken) {
+        throw new Error(verifyResult.error || 'Invalid or expired verification code.');
+      }
+      if (verifyResult.user) {
+        if (verifyResult.sessionToken) setPurrlixSessionToken(verifyResult.sessionToken);
+        onAuthenticated(verifyResult.user);
+      }
+
+      const orderResp = await fetch('/api/orders', {
         method: 'POST',
         credentials: 'same-origin',
         headers: purrlixAuthHeaders({ 'Content-Type': 'application/json' }),
@@ -683,25 +690,85 @@ function CheckoutPage({
             runtime: l.runtime,
             quantity: l.quantity,
           })),
-          customerName: customerName.trim(),
-          customerEmail: normalizedEmail,
-          verificationToken,
+          customerName: customerName.trim() || accountEmail.split('@')[0],
+          verificationToken: verifyResult.verificationToken,
           couponCode: appliedCoupon?.code || undefined,
-          discordUsername: authUser?.discordName || '',
+          discordUsername: authUser.discordName || '',
           paymentMethod,
           cryptoCoin,
         }),
       });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Could not initiate checkout.');
+      const orderResult = await orderResp.json();
+      if (!orderResp.ok) throw new Error(orderResult.error || 'Could not initiate checkout.');
       try { localStorage.removeItem('purrlix-coupon-code'); } catch { /* ignore */ }
-      onOrderCreated(result as PaymentOrderPayload);
+      onOrderCreated(orderResult as PaymentOrderPayload);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to start payment.');
+      setError(err instanceof Error ? err.message : 'Unable to complete verification and create order.');
     } finally {
+      setVerifyingCode(false);
       setBusy(false);
     }
   };
+
+  if (checkoutStep === 'verify-code' && authUser) {
+    const planSummary = lines.map((l) => `${l.title}${l.quantity > 1 ? ` ×${l.quantity}` : ''}`).join(', ');
+    return (
+      <section className="auth-page page-width">
+        <div className="auth-card">
+          <div className="auth-brand"><Brand /></div>
+          <span className="section-kicker">GMAIL VERIFICATION · CODE ENTRY</span>
+          <h1>Enter verification code.</h1>
+          <p>
+            We sent a 6-digit verification code to your signup Gmail <strong>{accountEmail}</strong>. Fill it in below to confirm your order.
+          </p>
+          <div className="px-verify-order-summary">
+            <div><small>PLAN</small><b>{planSummary}</b></div>
+            <div><small>TOTAL</small><b>₹{Math.round(inrTotal)} {inrTotal <= 0 ? '(Free Coupon)' : paymentMethod === 'UPI' ? '(UPI)' : `(${cryptoCoin})`}</b></div>
+          </div>
+          <form onSubmit={verifyCodeAndCreateOrder} className="auth-form">
+            <label>
+              Signup Gmail
+              <input type="email" value={accountEmail} disabled />
+            </label>
+            <label>
+              6-digit Gmail verification code
+              <input
+                type="text"
+                inputMode="numeric"
+                autoFocus
+                maxLength={6}
+                required
+                value={code}
+                onChange={(e) => {
+                  setCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                  if (error) setError('');
+                }}
+                placeholder="Enter 6-digit code"
+              />
+            </label>
+            {codeMessage && <p className="client-success-message">{codeMessage}</p>}
+            {error && <p className="auth-error" role="alert">{error}</p>}
+            <button type="submit" className="button button-fire auth-submit" disabled={verifyingCode || busy || code.trim().length !== 6}>
+              {verifyingCode || busy
+                ? 'Confirming Order…'
+                : inrTotal <= 0
+                  ? 'Verify & Activate Free Order (₹0)'
+                  : `Verify & Proceed to ${paymentMethod === 'UPI' ? 'UPI' : cryptoCoin}`}{' '}
+              <ArrowRight size={15} />
+            </button>
+          </form>
+          <div className="px-verify-page-actions">
+            <button type="button" className="client-text-button" disabled={sendingCode} onClick={() => void sendOrderVerificationCode()}>
+              {sendingCode ? 'Resending…' : 'Resend verification code'}
+            </button>
+            <button type="button" className="client-text-button" onClick={() => { setCheckoutStep('review'); setError(''); }}>
+              Back to checkout
+            </button>
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   return <section className="checkout-page page-width"><button className="back-link" onClick={onBack}><ArrowDown className="back-arrow" /> Back to plans</button><div className="checkout-heading"><span className="section-kicker">AUTOMATED CHECKOUT</span><h1>Review &amp; pay.</h1><p>Select Automatic UPI or Automatic Crypto. {hasBotPlan && !hasManualPlan ? 'Your Bot Hosting container is auto-created on the panel upon payment confirmation.' : 'Payments & invoices confirm automatically; Bot Hosting auto-creates instantly while Minecraft & VPS orders are set up by our team.'}</p></div><div className="checkout-grid"><div className="checkout-items">{lines.length === 0 ? <div className="checkout-empty"><ShoppingCart /><h2>No plans in your cart</h2><p>Browse a service to add a plan.</p><button className="button button-fire" onClick={onBack}>Browse plans</button></div> : <>
     {lines.map((line) => {
@@ -856,96 +923,83 @@ function CheckoutPage({
       </div>
     </div>
 
-    <div className="px-checkout-verify-box">
-      <div className="px-verify-head">
+    {!authUser ? (
+      <div className="px-checkout-auth-prompt">
         <small>GMAIL VERIFICATION &amp; DELIVERY</small>
-        <span>Invoice &amp; Panel setup link sent here</span>
-      </div>
-      <label className="px-field-label">Full name
-        <input
-          type="text"
-          required
-          maxLength={80}
-          value={customerName}
-          onChange={(e) => setCustomerName(e.target.value)}
-          placeholder="Your name"
-        />
-      </label>
-      <label className="px-field-label">Gmail address
-        <div className="px-inline-row">
-          <input
-            type="email"
-            required
-            maxLength={254}
-            value={customerEmail}
-            onChange={(e) => {
-              setCustomerEmail(e.target.value);
-              if (verifiedEmail && e.target.value.trim().toLowerCase() !== verifiedEmail) {
-                setVerificationToken('');
-              }
-            }}
-            placeholder="you@gmail.com"
-          />
-          <button type="button" className="button button-outline px-inline-btn" disabled={sendingCode} onClick={() => void sendVerificationCode()}>
-            {sendingCode ? 'Sending…' : 'Send code'}
+        <b>Sign in or create an account to continue</b>
+        <p>
+          Your 6-digit verification code, paid tax invoice, and Panel setup link are sent strictly to the Gmail you signed up with.
+        </p>
+        <div className="px-checkout-auth-actions">
+          <button type="button" className="button button-fire" onClick={() => onRequireAuth('register')}>
+            Create Account <ArrowRight size={15} />
+          </button>
+          <button type="button" className="button button-outline" onClick={() => onRequireAuth('login')}>
+            Sign in with existing account
           </button>
         </div>
-      </label>
-      {!isEmailVerified ? (
-        <label className="px-field-label">6-digit Gmail verification code
-          <div className="px-inline-row">
+      </div>
+    ) : (
+      <>
+        <div className="px-checkout-verify-box">
+          <div className="px-verify-head">
+            <small>GMAIL VERIFICATION &amp; DELIVERY</small>
+            <span>Auto-selected from signup</span>
+          </div>
+          <label className="px-field-label">Full name
             <input
               type="text"
-              inputMode="numeric"
-              maxLength={6}
-              value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-              placeholder="Enter 6-digit code"
+              required
+              maxLength={80}
+              value={customerName}
+              onChange={(e) => setCustomerName(e.target.value)}
+              placeholder="Your name"
             />
-            <button type="button" className="button button-fire px-inline-btn" disabled={verifyingCode} onClick={() => void verifyCheckoutCode()}>
-              {verifyingCode ? 'Checking…' : 'Verify Gmail'}
-            </button>
-          </div>
-        </label>
-      ) : (
-        <div className="px-verified-pill">
-          <CheckCircle2 size={15} />
-          <span>Verified ({verifiedEmail}) · Server unlocks in My Services after payment</span>
+          </label>
+          <label className="px-field-label">Signup Gmail (auto-selected)
+            <div className="px-locked-email-box">
+              <span>{accountEmail}</span>
+              <small>Locked</small>
+            </div>
+          </label>
+          <small className="px-checkout-gmail-hint">
+            When you click complete order below, a 6-digit verification code will be sent only to <b>{accountEmail}</b> and the code entry page will open.
+          </small>
         </div>
-      )}
-      {codeMessage && <p className="client-success-message">{codeMessage}</p>}
-      <small className="px-checkout-gmail-hint">After payment, check your Gmail to set your Control Panel ID &amp; password.</small>
-    </div>
 
-    {inrTotal > 0 && (
-      <>
-        <div className="qb-segment" role="tablist" aria-label="Choose payment method">
-          <button type="button" className={paymentMethod === 'UPI' ? 'selected' : ''} onClick={() => setPaymentMethod('UPI')}>UPI (INR)</button>
-          <button type="button" className={paymentMethod === 'CRYPTO' ? 'selected' : ''} onClick={() => setPaymentMethod('CRYPTO')}>Crypto</button>
-        </div>
-        {paymentMethod === 'CRYPTO' && (
+        {inrTotal > 0 && (
           <>
-            <label className="px-field-label">Cryptocurrency
-              <select value={cryptoCoin} onChange={(e) => setCryptoCoin(e.target.value as CryptoCoin)}>
-                {COINS.map((c) => <option key={c} value={c}>{c}</option>)}
-              </select>
-            </label>
-            {estimatedCrypto && (
-              <div className="px-crypto-preview">
-                Estimated amount: <strong>≈ {estimatedCrypto} {cryptoCoin}</strong>
-              </div>
+            <div className="qb-segment" role="tablist" aria-label="Choose payment method">
+              <button type="button" className={paymentMethod === 'UPI' ? 'selected' : ''} onClick={() => setPaymentMethod('UPI')}>UPI (INR)</button>
+              <button type="button" className={paymentMethod === 'CRYPTO' ? 'selected' : ''} onClick={() => setPaymentMethod('CRYPTO')}>Crypto</button>
+            </div>
+            {paymentMethod === 'CRYPTO' && (
+              <>
+                <label className="px-field-label">Cryptocurrency
+                  <select value={cryptoCoin} onChange={(e) => setCryptoCoin(e.target.value as CryptoCoin)}>
+                    {COINS.map((c) => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                </label>
+                {estimatedCrypto && (
+                  <div className="px-crypto-preview">
+                    Estimated amount: <strong>≈ {estimatedCrypto} {cryptoCoin}</strong>
+                  </div>
+                )}
+              </>
             )}
           </>
         )}
+        {error && <p className="auth-error">{error}</p>}
+        <button type="submit" className="button button-fire button-large px-pay-submit" disabled={!hasPrimaryPlan || sendingCode || busy}>
+          {sendingCode || busy
+            ? 'Sending Verification Code…'
+            : inrTotal <= 0
+              ? 'Complete Free Order (₹0)'
+              : `Complete Order · Pay with ${paymentMethod === 'UPI' ? 'UPI' : cryptoCoin}`}{' '}
+          <ArrowRight size={16} />
+        </button>
       </>
     )}
-    {error && <p className="auth-error">{error}</p>}
-    <button type="submit" className="button button-fire button-large px-pay-submit" disabled={!hasPrimaryPlan || busy}>
-      {busy
-        ? (inrTotal <= 0 ? 'Activating Order…' : 'Creating Payment…')
-        : (inrTotal <= 0 ? 'Complete Free Order (₹0)' : `Pay with ${paymentMethod === 'UPI' ? 'UPI' : cryptoCoin}`)}{' '}
-      <ArrowRight size={16} />
-    </button>
     <button type="button" className="button button-outline" onClick={onBack}>Return to plans</button>
   </form></div></section>;
 }
@@ -1384,15 +1438,15 @@ function ServiceHero({ label, title, copy, badges, className = '' }: { label: st
   return <section className={`service-hero page-width ${className}`}><div className="eyebrow"><span className="pulse" /> PURRLIX <span className="eyebrow-divider">/</span> {label}</div><h1>{title}</h1><p>{copy}</p><div className="service-badges">{badges.map((b) => <span key={b}>{b}</span>)}</div></section>;
 }
 
-function PlanCard({ name, price, currency = 'USD', specs, features = [], popular = false, note, toneIndex = 0, onAdd, onCheckout }: { name: string; price: string | number; currency?: DisplayCurrency; specs: Array<[string, string | React.ReactNode]>; features?: string[]; popular?: boolean; note?: string; toneIndex?: number; onAdd?: () => void; onCheckout?: () => void }) {
+function PlanCard({ name, price, currency = 'USD', specs, features = [], popular = false, note, toneIndex = 0, onAdd, onCheckout, discordHref }: { name: string; price: string | number; currency?: DisplayCurrency; specs: Array<[string, string | React.ReactNode]>; features?: string[]; popular?: boolean; note?: string; toneIndex?: number; onAdd?: () => void; onCheckout?: () => void; discordHref?: string }) {
   const priceLabel = money(currency, typeof price === 'number' ? price : Number(price));
   const palettes = ['orchid', 'cyan', 'rose', 'amber', 'mint', 'blue'];
   const tone = palettes[toneIndex % palettes.length];
   const rank = String(toneIndex + 1).padStart(2, '0');
-  return <article className={`plan-card plan-tone-${tone}${popular ? ' plan-popular' : ''} reveal`}><div className="plan-card-head"><span className="plan-rank"><b>{rank}</b><small>PLAN</small></span><div className="plan-heading"><div className="plan-kicker">PURRLIX MONTHLY</div><h3>{name}</h3></div>{popular && <span className="plan-popular-mark">POPULAR</span>}</div><div className="plan-price-line"><div className="plan-price"><strong>{priceLabel}</strong><span>/mo</span></div>{note && <div className="plan-note">{note}</div>}</div><div className="plan-specs">{specs.map(([label, value], index) => <div className={`plan-spec plan-spec-${index + 1}`} key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>{features.length > 0 && <ul className="plan-features">{features.map((feature) => <li key={feature}><Check size={14} />{feature}</li>)}</ul>}<div className="plan-actions px-plan-actions">{onAdd && <button type="button" onClick={onAdd} className="button button-outline px-plan-cart-btn" aria-label={`Add ${name} to cart`} title="Add to cart"><Plus size={14} /></button>}<button onClick={onCheckout} className="button button-fire plan-order">Select {name} <ArrowRight size={14} /></button></div></article>;
+  return <article className={`plan-card plan-tone-${tone}${popular ? ' plan-popular' : ''} reveal`}><div className="plan-card-head"><span className="plan-rank"><b>{rank}</b><small>PLAN</small></span><div className="plan-heading"><div className="plan-kicker">PURRLIX MONTHLY</div><h3>{name}</h3></div>{popular && <span className="plan-popular-mark">POPULAR</span>}</div><div className="plan-price-line"><div className="plan-price"><strong>{priceLabel}</strong><span>/mo</span></div>{note && <div className="plan-note">{note}</div>}</div><div className="plan-specs">{specs.map(([label, value], index) => <div className={`plan-spec plan-spec-${index + 1}`} key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>{features.length > 0 && <ul className="plan-features">{features.map((feature) => <li key={feature}><Check size={14} />{feature}</li>)}</ul>}<div className="plan-actions px-plan-actions">{discordHref ? <a href={discordHref} target="_blank" rel="noreferrer" className="button button-fire plan-order">Order on Discord <ArrowUpRight size={14} /></a> : <>{onAdd && <button type="button" onClick={onAdd} className="button button-outline px-plan-cart-btn" aria-label={`Add ${name} to cart`} title="Add to cart"><Plus size={14} /></button>}<button onClick={onCheckout} className="button button-fire plan-order">Select {name} <ArrowRight size={14} /></button></>}</div></article>;
 }
 
-function MinecraftPage({ addToCart, checkout, displayCurrency }: { addToCart: (line: CartSelection) => void; checkout: (line: CartSelection) => void; displayCurrency: DisplayCurrency }) {
+function MinecraftPage({ displayCurrency }: { displayCurrency: DisplayCurrency }) {
   const [tier, setTier] = useState<MinecraftTier>('budget');
   const [location, setLocation] = useState(minecraftPlans.budget.locations[0]);
   const [advisorOpen, setAdvisorOpen] = useState(false);
@@ -1406,40 +1460,46 @@ function MinecraftPage({ addToCart, checkout, displayCurrency }: { addToCart: (l
   return <>
     <header className="mc-page-head page-width">
       <div className="eyebrow"><span className="pulse" /> PURRLIX <span className="eyebrow-divider">/</span> MINECRAFT HOSTING</div>
-      <div className="mc-title-row"><div><h1>PREMIUM <span className="fire-text">MINECRAFT</span> HOSTING</h1><p>Pick a node tier, compare real resources, and choose a location. Every price is monthly and shown as a total.</p></div><a className="button button-outline" href="#mc-plans">Compare plan features <ArrowDown size={15} /></a></div>
+      <div className="mc-title-row"><div><h1>PREMIUM <span className="fire-text">MINECRAFT</span> HOSTING</h1><p>Pick a node tier, compare real resources, and choose a location. Order exclusively through our Discord server.</p></div><a className="button button-outline" href="#mc-plans">Compare plan features <ArrowDown size={15} /></a></div>
       <div className="mc-overview-line"><span><b>CPU:</b> {info.cpu}</span><span><b>LOCATIONS:</b> {info.locations.join(' · ')}</span><span className="mc-from"><b>FROM</b> {startingPrice}/mo</span></div>
-      <div className="mc-reseller-note"><BadgeCheck size={15} /><span><strong>Resold service.</strong> Minecraft servers run on supplier infrastructure; Purrlix does not operate the server hardware.</span></div>
+      <div className="mc-reseller-note"><BadgeCheck size={15} /><span><strong>Discord-only ordering · Resold service.</strong> Minecraft servers run on supplier infrastructure and are ordered through Discord.</span></div>
     </header>
     <section className="mc-catalog page-width">
       <div className="tier-switch mc-tier-switch" role="tablist" aria-label="Minecraft plan tiers">{(Object.keys(minecraftPlans) as MinecraftTier[]).map((key) => { const plan = minecraftPlans[key]; const fee = key === 'deluxe' ? 100 : 50; const icon = key === 'budget' ? <Package size={17} /> : key === 'performance' ? <Activity size={17} /> : <Sparkles size={17} />; return <button role="tab" aria-selected={tier === key} className={tier === key ? 'tier-active' : ''} key={key} onClick={() => chooseTier(key)}><i className="mc-tier-icon">{icon}</i><span className="mc-tier-copy"><strong>{plan.label}</strong><small>from {money(displayCurrency, convertAmount(minecraftPriceInr(plan.prices[0], fee), 'INR', displayCurrency))}/mo · {plan.summary}</small></span></button>; })}</div>
       <div className="mc-help-bar"><span className="mc-help-icon"><Sparkles size={16} /></span><div><strong>Not sure what you need?</strong><small>Answer three quick questions and we’ll suggest a plan.</small></div><button className="button button-fire" onClick={() => setAdvisorOpen((open) => !open)}>{advisorOpen ? 'Close guide' : 'Help me choose'} <ArrowRight size={14} /></button></div>
       {advisorOpen && <div className="mc-advisor"><label>Server type<select value={serverType} onChange={(event) => setServerType(event.target.value)}><option>Survival / SMP</option><option>Modded server</option><option>Multi-server network</option></select></label><label>Expected players<select value={playerCount} onChange={(event) => setPlayerCount(event.target.value)}><option>Up to 10</option><option>10–30</option><option>30+</option></select></label><label>What matters most?<select value={priority} onChange={(event) => setPriority(event.target.value as MinecraftTier)}><option value="budget">Best value</option><option value="performance">Faster CPUs</option><option value="deluxe">Top-end Ryzen</option></select></label><button className="button button-outline" onClick={() => { chooseTier(priority); setAdvisorOpen(false); document.getElementById('mc-plans')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>Show my {minecraftPlans[priority].label} match <ArrowRight size={14} /></button><span className="mc-advisor-hint">{serverType} · {playerCount} players</span></div>}
       <div className="tier-details mc-tier-details"><div className="tier-hardware"><span className="section-kicker">{info.label.toUpperCase()} NODES</span><h2>{info.cpu}</h2><p><Globe2 size={15} /> {location} · {info.locations.length} {info.locations.length === 1 ? 'location' : 'locations'}</p><div className="tier-includes"><span><Check size={14} />Backups every 6 hours</span><span><Check size={14} />Free subdomain</span><span><Shield size={14} />DDoS protection</span></div></div><div className="location-chooser"><div className="location-chooser-head"><span className="section-kicker">SERVER LOCATION</span><span>Choose your region</span></div><div className="location-options mc-location-options" role="group" aria-label="Choose Minecraft server location">{info.locations.map((place) => { const display = locationPresentation(place, `${info.label} nodes`); return <button type="button" key={place} className={`location-option${location === place ? ' location-option-active' : ''}`} aria-pressed={location === place} onClick={() => setLocation(place)}><span className="location-flag"><LocationFlag place={place} /></span><span className="location-copy"><strong>{display.country}</strong><small>{display.detail}</small></span><i className="location-radio" /></button>; })}</div></div></div>
-      <div className="plan-grid mc-plan-grid" id="mc-plans">{info.names.map((name, idx) => { const [ram, cpu, storage] = mcResources[idx]; const totalPrice = minecraftPriceInr(info.prices[idx], monthlyFee); const line: CartSelection = { key: `mc-${tier}-${name}-${location}`, title: name, service: `Minecraft · ${info.label}`, price: totalPrice, currency: 'INR', location, term: 1 }; return <PlanCard key={name} name={name} currency={displayCurrency} price={convertAmount(totalPrice, 'INR', displayCurrency)} popular={idx === 1} toneIndex={idx} specs={[["Memory", `${ram} GB`], ["CPU", `${cpu}%`], ["Storage", `${storage} GB`], ["Location", <span className="plan-location-value"><LocationFlag place={location} />{location}</span>]]} features={["Backups every 6 hours", "Free subdomain", "DDoS protection"]} onAdd={() => addToCart(line)} onCheckout={() => checkout(line)} />; })}</div>
-      <div className="service-bottom-cta mc-bottom-cta"><div><h3>Ready to choose your Minecraft plan?</h3><p>Select a configuration above and review the monthly total in your cart.</p></div></div>
+      <div className="plan-grid mc-plan-grid" id="mc-plans">{info.names.map((name, idx) => { const [ram, cpu, storage] = mcResources[idx]; const totalPrice = minecraftPriceInr(info.prices[idx], monthlyFee); return <PlanCard key={name} name={name} currency={displayCurrency} price={convertAmount(totalPrice, 'INR', displayCurrency)} popular={idx === 1} toneIndex={idx} specs={[["Memory", `${ram} GB`], ["CPU", `${cpu}%`], ["Storage", `${storage} GB`], ["Location", <span className="plan-location-value"><LocationFlag place={location} />{location}</span>]]} features={["Backups every 6 hours", "Free subdomain", "DDoS protection"]} discordHref={DISCORD} />; })}</div>
+      <div className="service-bottom-cta mc-bottom-cta"><div><h3>Ready to order your Minecraft server?</h3><p>Minecraft servers can only be purchased through our Discord community.</p></div><a className="button button-fire button-large" href={DISCORD} target="_blank" rel="noreferrer">Order on Discord <ArrowUpRight size={16} /></a></div>
     </section>
   </>;
 }
 
-function VpsPage({ addToCart, checkout, displayCurrency }: { addToCart: (line: CartSelection) => void; checkout: (line: CartSelection) => void; displayCurrency: DisplayCurrency }) {
+function VpsPage({ displayCurrency }: { displayCurrency: DisplayCurrency }) {
   const [tier, setTier] = useState<VpsTier>('premium');
   const [location, setLocation] = useState('Mumbai, India');
   const budget = tier === 'budget';
-  const locations = budget ? ['India', 'USA', 'Thailand'] : ['Mumbai, India'];
+  const budgetRegions: Array<{ place: string; cpu: string; outOfStock?: boolean }> = [
+    { place: 'India', cpu: 'Intel Xeon v2' },
+    { place: 'USA', cpu: 'Intel Platinum 8160' },
+    { place: 'Thailand', cpu: 'Out of Stock', outOfStock: true },
+  ];
+  const locations = budget ? budgetRegions : [{ place: 'Mumbai, India', cpu: 'Intel Xeon Gold 6138' }];
+  const cpuLabel = !budget ? 'Intel Xeon Gold 6138' : location === 'USA' ? 'Intel Platinum 8160' : 'Intel Xeon v2';
   const chooseTier = (next: VpsTier) => { setTier(next); setLocation(next === 'budget' ? 'India' : 'Mumbai, India'); };
   return <>
-    <ServiceHero className="vps-hero" label="CLOUD VPS HOSTING" title={<>Performance for<br /><span className="fire-text">what comes next.</span></>} copy="Compare monthly VPS plans by region, processor, memory, core count and NVMe storage. Choose your location to see the matching offer." badges={budget ? ['Intel Xeon v2', '200 Mbps–1 Gbps', `Monthly ${displayCurrency} display`] : ['Intel Xeon Gold 6138', '1 Gbps network', `Monthly ${displayCurrency} display`]} />
+    <ServiceHero className="vps-hero" label="CLOUD VPS HOSTING" title={<>Performance for<br /><span className="fire-text">what comes next.</span></>} copy="Compare monthly VPS plans by region, processor, memory, core count and NVMe storage. Cloud VPS plans are ordered exclusively through Discord." badges={budget ? [cpuLabel, 'India: Xeon v2 · USA: Platinum 8160', 'Thailand: Out of Stock'] : ['Intel Xeon Gold 6138', '1 Gbps network', 'Order via Discord']} />
     <section className="section page-width vps-catalog-section">
       <div className="tier-switch vps-switch" role="tablist" aria-label="VPS plan groups">
         <button role="tab" aria-selected={!budget} className={!budget ? 'tier-active' : ''} onClick={() => chooseTier('premium')}><strong>Premium VPS</strong><span>Mumbai · Intel Xeon Gold 6138</span></button>
-        <button role="tab" aria-selected={budget} className={budget ? 'tier-active' : ''} onClick={() => chooseTier('budget')}><strong>Budget VPS</strong><span>India, USA &amp; Thailand · Intel Xeon v2</span></button>
+        <button role="tab" aria-selected={budget} className={budget ? 'tier-active' : ''} onClick={() => chooseTier('budget')}><strong>Budget VPS</strong><span>India (Xeon v2) &amp; USA (Platinum 8160) · Thailand Out of Stock</span></button>
       </div>
       <div className="tier-details vps-tier-details">
-        <div className="vps-tier-copy"><span className="section-kicker">{budget ? 'BUDGET VPS' : 'PREMIUM VPS'}</span><h2>{budget ? 'Choose a budget VPS location.' : 'Reliable power from Mumbai.'}</h2><p><Network size={15} /> {budget ? '200 Mbps to 1 Gbps network' : '1 Gbps network'}</p></div>
-        <div className="vps-location-chooser"><div className="location-chooser-head"><span className="section-kicker">SERVER LOCATION</span><span>{locations.length} {locations.length === 1 ? 'location' : 'locations'} · select a region</span></div><div className="location-options vps-location-options" role="group" aria-label="Choose VPS server location">{locations.map((place) => { const display = locationPresentation(place, budget ? 'Budget VPS nodes' : 'Premium VPS nodes'); return <button type="button" key={place} className={`location-option${location === place ? ' location-option-active' : ''}`} aria-pressed={location === place} onClick={() => setLocation(place)}><span className="location-flag"><LocationFlag place={place} /></span><span className="location-copy"><strong>{display.country}</strong><small>{display.detail}</small></span><i className="location-radio" /></button>; })}</div><div className="tier-extra"><span>{budget ? 'Intel Xeon v2' : 'Intel Xeon Gold 6138'}</span><span>NVMe storage</span><span>Monthly · {displayCurrency} view</span></div></div>
+        <div className="vps-tier-copy"><span className="section-kicker">{budget ? 'BUDGET VPS' : 'PREMIUM VPS'}</span><h2>{budget ? 'Choose a budget VPS location.' : 'Reliable power from Mumbai.'}</h2><p><Network size={15} /> {budget ? `${cpuLabel} · 200 Mbps to 1 Gbps network` : 'Intel Xeon Gold 6138 · 1 Gbps network'}</p></div>
+        <div className="vps-location-chooser"><div className="location-chooser-head"><span className="section-kicker">SERVER LOCATION</span><span>{budget ? '2 available · Thailand out of stock' : '1 location · select a region'}</span></div><div className="location-options vps-location-options" role="group" aria-label="Choose VPS server location">{locations.map((item) => { const display = locationPresentation(item.place, item.cpu); const isOut = Boolean(item.outOfStock); const isSelected = !isOut && location === item.place; return <button type="button" key={item.place} disabled={isOut} className={`location-option${isSelected ? ' location-option-active' : ''}${isOut ? ' location-option-disabled' : ''}`} aria-pressed={isSelected} onClick={() => { if (!isOut) setLocation(item.place); }}><span className="location-flag"><LocationFlag place={item.place} /></span><span className="location-copy"><strong>{display.country}</strong><small>{isOut ? 'Currently unavailable' : item.cpu}</small></span>{isOut ? <span className="location-out-badge">Out of Stock</span> : <i className="location-radio" />}</button>; })}</div><div className="tier-extra"><span>{cpuLabel}</span><span>NVMe storage</span><span>Order via Discord</span></div></div>
       </div>
-      <div className="plan-grid">{vpsPlans.map((plan, idx) => { const line: CartSelection = { key: `vps-${tier}-${plan.name}-${location}`, title: `VPS ${plan.name}`, service: budget ? 'Budget VPS' : 'Premium VPS', price: budget ? plan.budget : plan.regular, currency: 'INR', location, term: 1 }; return <PlanCard key={plan.name} name={plan.name} toneIndex={idx} currency={displayCurrency} price={convertAmount(line.price, 'INR', displayCurrency)} specs={[["Memory", `${plan.ram} GB`], ["CPU cores", `${plan.cores}`], ["NVMe storage", `${plan.disk} GB`], ["Location", <span className="plan-location-value"><LocationFlag place={location} />{location}</span>]]} onAdd={() => addToCart(line)} onCheckout={() => checkout(line)} />; })}</div>
-      <div className="service-bottom-cta"><div><h3>Choose your VPS configuration.</h3><p>Review the selected plan and location in your on-site cart.</p></div></div>
+      <div className="plan-grid">{vpsPlans.map((plan, idx) => { const priceInr = budget ? plan.budget : plan.regular; return <PlanCard key={plan.name} name={plan.name} toneIndex={idx} currency={displayCurrency} price={convertAmount(priceInr, 'INR', displayCurrency)} specs={[["Memory", `${plan.ram} GB`], ["CPU cores", `${plan.cores}`], ["NVMe storage", `${plan.disk} GB`], ["Processor", cpuLabel], ["Location", <span className="plan-location-value"><LocationFlag place={location} />{location}</span>]]} discordHref={DISCORD} />; })}</div>
+      <div className="service-bottom-cta"><div><h3>Ready to order your Cloud VPS?</h3><p>Cloud VPS plans can only be purchased through our Discord server.</p></div><a className="button button-fire button-large" href={DISCORD} target="_blank" rel="noreferrer">Order on Discord <ArrowUpRight size={16} /></a></div>
     </section>
   </>;
 }
@@ -1485,7 +1545,7 @@ export function PurrlixSite() {
   const [requireEmailVerification, setRequireEmailVerification] = useState(false);
   const [displayCurrency, setDisplayCurrency] = useState<DisplayCurrency>(() => { const saved = localStorage.getItem('purrlix-currency'); return currencyOptions.find((option) => option.code === saved)?.code ?? 'USD'; });
   const [loading, setLoading] = useState(true);
-  const [cart, setCart] = useState<CartLine[]>(() => { try { return (JSON.parse(localStorage.getItem('purrlix-cart-v1') ?? '[]') as CartLine[]).filter((item) => item.service !== 'Add-on'); } catch { return []; } });
+  const [cart, setCart] = useState<CartLine[]>(() => { try { return (JSON.parse(localStorage.getItem('purrlix-cart-v1') ?? '[]') as CartLine[]).filter((item) => item.service.toLowerCase().includes('bot')); } catch { return []; } });
   const [cartOpen, setCartOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const addToCart = (line: CartSelection) => { setCart((current) => { const existing = current.find((item) => item.key === line.key); return existing ? current.map((item) => item.key === line.key ? { ...item, quantity: item.quantity + 1 } : item) : [...current, { ...line, quantity: 1 }]; }); setCartOpen(true); };
@@ -1586,12 +1646,12 @@ export function PurrlixSite() {
   const content = useMemo(() => {
     if (payOrderParam) return <PaymentLinkPage orderNo={payOrderParam} onBackHome={() => navigate('home')} onOpenAccount={() => navigate('account')} onTrackOrder={openTrackerForOrder} />;
     if (setPasswordParams) return <SetPasswordPage email={setPasswordParams.email} token={setPasswordParams.token} onCompleted={(user) => { setAuthUser(user); setSetPasswordParams(null); navigate('account'); }} onBackToLogin={() => navigate('login')} />;
-    if (view === 'minecraft') return <MinecraftPage addToCart={addToCart} checkout={checkoutSelection} displayCurrency={displayCurrency} />;
-    if (view === 'vps') return <VpsPage addToCart={addToCart} checkout={checkoutSelection} displayCurrency={displayCurrency} />;
+    if (view === 'minecraft') return <MinecraftPage displayCurrency={displayCurrency} />;
+    if (view === 'vps') return <VpsPage displayCurrency={displayCurrency} />;
     if (view === 'bots') return <BotsPage addToCart={addToCart} checkout={checkoutSelection} displayCurrency={displayCurrency} />;
     if (view === 'free') return <BotsPage freeOnly addToCart={addToCart} checkout={checkoutSelection} displayCurrency={displayCurrency} />;
     if (view === 'track-order') return <TrackOrderPage initialOrderNo={trackOrderId} onResumePayment={openPayLink} onBrowsePlans={() => navigate('home')} />;
-    if (view === 'checkout') return <CheckoutPage lines={cart} displayCurrency={displayCurrency} authUser={authUser} onUpdateLine={updateCartLine} onAuthenticated={(user) => setAuthUser(user)} onOrderCreated={(order) => { setCart([]); setActiveOrderModal(order); }} onBack={() => navigate('home')} />;
+    if (view === 'checkout') return <CheckoutPage lines={cart} displayCurrency={displayCurrency} authUser={authUser} onUpdateLine={updateCartLine} onRequireAuth={(authMode) => { setReturnToCheckout(true); navigate(authMode); }} onAuthenticated={(user) => setAuthUser(user)} onOrderCreated={(order) => { setCart([]); setActiveOrderModal(order); }} onBack={() => navigate('home')} />;
     if (view === 'admin') return <AdminQueuePage isSignedIn={Boolean(authUser)} onRequireLogin={() => navigate('login')} onOpenPayLink={openPayLink} />;
     if (view === 'login' || (view === 'account' && !authUser)) return <AuthPage mode="login" demoLoginEnabled={demoLoginEnabled} smtpConfigured={smtpConfigured} requireEmailVerification={requireEmailVerification} onAuthenticated={(user) => { setAuthUser(user); if (returnToCheckout) { setReturnToCheckout(false); navigate('checkout'); } else { navigate('account'); } }} navigate={navigate} />;
     if (view === 'register') return <AuthPage mode="register" demoLoginEnabled={demoLoginEnabled} smtpConfigured={smtpConfigured} requireEmailVerification={requireEmailVerification} onAuthenticated={(user) => { setAuthUser(user); if (returnToCheckout) { setReturnToCheckout(false); navigate('checkout'); } else { navigate('account'); } }} navigate={navigate} />;

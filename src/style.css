@@ -373,6 +373,9 @@
 .location-copy strong{color:#f2ecf8;font:750 13px/1.1 Outfit,sans-serif;letter-spacing:-.01em}
 .location-copy small{color:#a097ac;font:500 8px/1.3 Inter,sans-serif}
 .location-option-active .location-copy strong{color:#f5e9ff}
+.location-option-disabled,.location-option:disabled{opacity:.52;cursor:not-allowed;border-style:dashed;border-color:#ff6b8b38;background:#ffffff02}
+.location-option-disabled:hover,.location-option:disabled:hover{transform:none;border-color:#ff6b8b38;background:#ffffff02}
+.location-out-badge{margin-left:auto;padding:3px 7px;border-radius:6px;border:1px solid #ff6b8b4d;background:#ff4b721a;color:#ff9bb0;font:700 8px/1 Outfit,sans-serif;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
 .location-flag-art{display:block;width:36px;height:24px;overflow:hidden;border:1px solid #ffffff2e;border-radius:3px;box-shadow:0 2px 8px #0005}
 .mc-location-options .location-option{min-height:61px;padding:7px 9px}
 .vps-tier-copy{flex:0 0 245px}
@@ -991,4 +994,12 @@
 .px-plan-price-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid #bd4bff38;border-radius:10px;background:#af25ff12;font-size:12px;color:#e6d9f7}
 .px-plan-price-bar strong{color:#67eeac;font-family:Outfit,sans-serif}
 .px-plan-price-pills{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.px-locked-email-box{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;padding:0 13px;border:1px solid #bd4bff38;border-radius:10px;background:#120d1b;color:#f5f0fb;font:600 13px Inter,sans-serif}
+.px-locked-email-box span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.px-locked-email-box small{flex:none;padding:2px 8px;border-radius:6px;background:#af25ff22;color:#d69eff;font:700 10px "Inter",monospace;letter-spacing:.08em;text-transform:uppercase}
+.px-verify-order-summary{display:grid;grid-template-columns:1fr auto;gap:10px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:#110c19;margin-bottom:14px}
+.px-verify-order-summary>div{display:grid;gap:2px}
+.px-verify-order-summary small{font:700 9px "Inter",monospace;letter-spacing:.1em;color:#c084f5}
+.px-verify-order-summary b{font:600 13px Inter,sans-serif;color:#f4effa}
+.px-verify-page-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;flex-wrap:wrap}
 

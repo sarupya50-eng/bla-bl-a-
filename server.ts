@@ -334,7 +334,7 @@ for (const plan of vpsSpecs) {
     CATALOG.set(entry.id, entry);
     CATALOG.set(`builder-Cloud VPS-${plan.name}-${loc}`, entry);
   }
-  for (const loc of ['India', 'USA', 'Thailand']) {
+  for (const loc of ['India', 'USA']) {
     const entry: CatalogEntry = {
       id: `vps-budget-${plan.name}-${loc}`,
       service: 'Budget VPS',
@@ -343,7 +343,7 @@ for (const plan of vpsSpecs) {
       ram: `${plan.ram} GB`,
       cpu: `${plan.cores} cores`,
       storage: `${plan.disk} GB NVMe`,
-      allowedLocations: ['India', 'USA', 'Thailand'],
+      allowedLocations: ['India', 'USA'],
     };
     CATALOG.set(entry.id, entry);
     CATALOG.set(`builder-Cloud VPS-${plan.name}-${loc}`, entry);
@@ -3068,9 +3068,19 @@ app.post('/api/checkout/send-code', sameOrigin, limitAuthAttempts, async (req, r
     res.status(400).json({ error: 'Outbound mail system is not configured on the server yet.' });
     return;
   }
-  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  const viewer = sessionUser(req);
+  if (!viewer) {
+    res.status(401).json({ error: 'Sign in or create an account first so we can send the verification code to your signup Gmail.' });
+    return;
+  }
+  const email = viewer.email.trim().toLowerCase();
+  const requestedEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  if (requestedEmail && requestedEmail !== email) {
+    res.status(400).json({ error: `Verification codes can only be sent to your signed-up Gmail (${email}).` });
+    return;
+  }
   if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    res.status(400).json({ error: 'Enter a valid Gmail address.' });
+    res.status(400).json({ error: 'Your account email is invalid.' });
     return;
   }
   const baseUrlHint = resolvePublicBaseUrl(req);
@@ -3079,15 +3089,25 @@ app.post('/api/checkout/send-code', sameOrigin, limitAuthAttempts, async (req, r
     res.status(502).json({ error: 'Could not send verification code right now. Check email configuration.' });
     return;
   }
-  res.json({ ok: true, message: `6-digit verification code & password link sent to ${email}.` });
+  res.json({ ok: true, email, message: `6-digit verification code sent to ${email}.` });
 });
 
 app.post('/api/checkout/verify-code', sameOrigin, limitAuthAttempts, async (req, res) => {
-  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  const viewer = sessionUser(req);
+  if (!viewer) {
+    res.status(401).json({ error: 'Sign in or create an account first to verify your signup Gmail.' });
+    return;
+  }
+  const email = viewer.email.trim().toLowerCase();
+  const requestedEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  if (requestedEmail && requestedEmail !== email) {
+    res.status(400).json({ error: `Checkout verification is locked to your signed-up Gmail (${email}).` });
+    return;
+  }
   const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
   const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 80) : '';
   if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    res.status(400).json({ error: 'Enter a valid Gmail address.' });
+    res.status(400).json({ error: 'Your account email is invalid.' });
     return;
   }
   const check = verifyOtpCode(email, 'checkout-verify', code);
@@ -3097,29 +3117,19 @@ app.post('/api/checkout/verify-code', sameOrigin, limitAuthAttempts, async (req,
   }
 
   let accountUser = findUserByEmailStmt.get(email) as UserRow | undefined;
-  if (!accountUser) {
-    const salt = crypto.randomBytes(16).toString('hex');
-    const randomSecret = crypto.randomBytes(24).toString('base64url');
-    const hash = await passwordHash(randomSecret, salt);
-    const createdAt = new Date().toISOString();
-    const insertRes = db
-      .prepare('INSERT INTO users (email, password_salt, password_hash, created_at, display_name, billing_email, discord_name, email_verified) VALUES (?, ?, ?, ?, ?, ?, ?, 1)')
-      .run(email, salt, hash, createdAt, name || email.split('@')[0], email, '');
-    const userId = Number(insertRes.lastInsertRowid);
-    db.prepare('UPDATE orders SET user_id = ? WHERE user_id IS NULL AND customer_email = ?').run(userId, email);
-    db.prepare('UPDATE client_invoices SET user_id = ? WHERE user_id IS NULL AND customer_email = ?').run(userId, email);
-    db.prepare('UPDATE client_servers SET user_id = ? WHERE user_id IS NULL AND customer_email = ?').run(userId, email);
-    accountUser = findUserByEmailStmt.get(email) as UserRow | undefined;
-  } else if (!accountUser.emailVerified) {
+  if (accountUser && !accountUser.emailVerified) {
     db.prepare('UPDATE users SET email_verified = 1 WHERE id = ?').run(accountUser.id);
+    accountUser = findUserByEmailStmt.get(email) as UserRow | undefined;
+  }
+  if (accountUser && name && name !== accountUser.name) {
+    db.prepare('UPDATE users SET display_name = ? WHERE id = ?').run(name, accountUser.id);
     accountUser = findUserByEmailStmt.get(email) as UserRow | undefined;
   }
 
   const verificationToken = createCheckoutVerifiedToken(email);
-  const currentViewer = sessionUser(req);
   let issuedUser: ReturnType<typeof publicUser> | undefined;
   let issuedSessionToken: string | undefined;
-  if (accountUser && (!currentViewer || currentViewer.email.toLowerCase() === email)) {
+  if (accountUser) {
     issuedSessionToken = issueSession(req, res, accountUser.id);
     issuedUser = publicUser(accountUser);
   }
@@ -3318,6 +3328,10 @@ app.post('/api/coupons/validate', limitPublicOrders, (req, res) => {
 app.post('/api/orders', sameOrigin, limitPublicOrders, async (req, res) => {
   expireStaleOrders();
   const authUser = sessionUser(req);
+  if (!authUser) {
+    res.status(401).json({ error: 'Sign in or create an account first so your order verifies against your signup Gmail.' });
+    return;
+  }
   const rawItems = Array.isArray(req.body?.items) ? req.body.items.slice(0, 10) : [];
   const rawAddons = Array.isArray(req.body?.addons) ? req.body.addons.slice(0, 5) : [];
 
@@ -3328,20 +3342,21 @@ app.post('/api/orders', sameOrigin, limitPublicOrders, async (req, res) => {
 
   const customerName =
     (typeof req.body?.customerName === 'string' ? req.body.customerName.trim().slice(0, 80) : '') ||
-    authUser?.name ||
+    authUser.name ||
     '';
-  const customerEmail =
-    (typeof req.body?.customerEmail === 'string' ? req.body.customerEmail.trim().toLowerCase().slice(0, 254) : '') ||
-    authUser?.billingEmail ||
-    authUser?.email ||
-    '';
+  const customerEmail = authUser.email.trim().toLowerCase();
+  const requestedEmail = typeof req.body?.customerEmail === 'string' ? req.body.customerEmail.trim().toLowerCase().slice(0, 254) : '';
+  if (requestedEmail && requestedEmail !== customerEmail) {
+    res.status(400).json({ error: `Orders can only be placed using your signed-up Gmail (${customerEmail}).` });
+    return;
+  }
   const discordUsername =
     (typeof req.body?.discordUsername === 'string' ? req.body.discordUsername.trim().slice(0, 80) : '') ||
-    authUser?.discordName ||
+    authUser.discordName ||
     '';
 
   if (!customerName || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail)) {
-    res.status(400).json({ error: 'Enter your name and a valid Gmail address for order updates and invoices.' });
+    res.status(400).json({ error: 'Enter your name and ensure your account has a valid Gmail address.' });
     return;
   }
 
@@ -3371,6 +3386,15 @@ app.post('/api/orders', sameOrigin, limitPublicOrders, async (req, res) => {
     return;
   }
   const validatedItems = resolvedItems.items;
+  const hasDiscordOnlyPlan = validatedItems.some(
+    (item) => item.service !== 'Add-on' && !item.service.toLowerCase().includes('bot')
+  );
+  if (hasDiscordOnlyPlan) {
+    res.status(400).json({
+      error: 'Minecraft servers and Cloud VPS plans can only be ordered through our Discord server: https://discord.gg/2D8Q9WTzTT',
+    });
+    return;
+  }
 
   const baseAmountInr = validatedItems.reduce((sum, item) => sum + item.priceInr * item.quantity, 0);
   const requestedCouponCode = normalizeCouponCode(req.body?.couponCode);
@@ -4023,6 +4047,38 @@ app.put('/api/admin/servers/:id/credentials', sameOrigin, requireAdmin, (req, re
       }
     }
   });
+
+  if (status === 'Active') {
+    const srvInfo = db
+      .prepare('SELECT customer_email, service, name, plan, location FROM client_servers WHERE id = ?')
+      .get(serverId) as { customer_email: string; service: string; name: string; plan: string; location: string } | undefined;
+    if (srvInfo?.customer_email && getMailerConfig().configured) {
+      const html = `
+        <div style="font-family:Inter,Arial,sans-serif;max-width:600px;margin:0 auto;background:#0e0b14;color:#f5f0fb;border:1px solid #35214d;border-radius:14px;padding:24px">
+          <div style="font-size:11px;letter-spacing:.14em;color:#c054ff;font-weight:700">PURRLIX HOSTING · SERVER READY</div>
+          <h2 style="margin:8px 0 8px;color:#fff">${escapeEmailHtml(srvInfo.name)} is now Active</h2>
+          <p style="font-size:13px;color:#c3b6d4;margin:0 0 16px">${escapeEmailHtml(srvInfo.service)} · ${escapeEmailHtml(srvInfo.plan)} · ${escapeEmailHtml(srvInfo.location)}</p>
+          <div style="padding:14px 16px;border-radius:10px;background:#171024;border:1px solid #48276e;font-size:13px;line-height:1.7">
+            ${address ? `<div><strong>Address / IP:</strong> <code>${escapeEmailHtml(address)}</code></div>` : ''}
+            ${nodeName ? `<div><strong>Node:</strong> ${escapeEmailHtml(nodeName)}</div>` : ''}
+            ${panelUrl ? `<div><strong>Control Panel URL:</strong> <a href="${escapeEmailHtml(panelUrl)}" style="color:#d68cff">${escapeEmailHtml(panelUrl)}</a></div>` : ''}
+            ${panelUsername ? `<div><strong>Username:</strong> <code>${escapeEmailHtml(panelUsername)}</code></div>` : ''}
+            ${credentialsNote ? `<div style="margin-top:6px;color:#b7aec6"><strong>Setup Note:</strong> ${escapeEmailHtml(credentialsNote)}</div>` : ''}
+          </div>
+          <p style="font-size:12px;color:#9f92b2;margin:16px 0 0">You can also view these details anytime under <strong>My Services</strong> in your Purrlix Client Area.</p>
+        </div>`;
+      const text = [
+        `Purrlix Server Ready: ${srvInfo.name} (${srvInfo.service} · ${srvInfo.plan} · ${srvInfo.location})`,
+        address ? `Address / IP: ${address}` : '',
+        nodeName ? `Node: ${nodeName}` : '',
+        panelUrl ? `Panel URL: ${panelUrl}` : '',
+        panelUsername ? `Username: ${panelUsername}` : '',
+        credentialsNote ? `Note: ${credentialsNote}` : '',
+      ].filter(Boolean).join('\n');
+      void sendTransactionalEmail(srvInfo.customer_email, `Purrlix Server Ready: ${srvInfo.name}`, html, text);
+    }
+  }
+
   res.json({ ok: true });
 });
 
