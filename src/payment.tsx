@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Activity, ArrowRight, Check, CheckCircle2, Clock, Copy, CreditCard,
-  Download, ExternalLink, FileText, KeyRound, Link2, Lock, Plus, RefreshCw,
-  Search, Server, ShieldCheck, Shuffle, Smartphone, Sparkles, Tag, Terminal,
-  Trash2, X,
+  Activity, ArrowRight, Bot, Check, CheckCircle2, Clock, Copy, CreditCard,
+  Download, ExternalLink, FileText, KeyRound, Link2, Lock, MessageSquare,
+  Plus, RefreshCw, Search, Server, ShieldCheck, Shuffle, Smartphone, Sparkles,
+  Star, Tag, Terminal, Trash2, UserCheck, X,
 } from 'lucide-react';
 
 const SESSION_KEY = 'purrlix-sid-token';
@@ -164,7 +164,7 @@ export function downloadTaxInvoiceHtml(params: {
 <meta charset="utf-8" />
 <title>${escapeHtml(params.invoiceNo)} · Purrlix Tax Invoice</title>
 <style>
-  body { font-family: Inter, Arial, sans-serif; max-width: 780px; margin: 44px auto; padding: 0 20px; color: #191321; background: #fff; }
+  body { font-family: 'Plus Jakarta Sans', Arial, sans-serif; max-width: 780px; margin: 44px auto; padding: 0 20px; color: #191321; background: #fff; }
   .head { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #ece6f5; padding-bottom: 20px; }
   .brand { font-size: 24px; font-weight: 800; letter-spacing: .04em; color: #5b189a; }
   .meta { text-align: right; font-size: 13px; color: #595066; }
@@ -836,9 +836,9 @@ export function TrackOrderPage({
   return (
     <section className="px-track-page page-width">
       <div className="service-hero px-track-hero">
-        <div className="eyebrow"><span className="pulse" /> PURRLIX <span className="eyebrow-divider">/</span> ORDER TRACKER</div>
-        <h1>Track your <span className="fire-text">server activation.</span></h1>
-        <p>Enter your Order ID to view real-time payment verification and provisioning status.</p>
+        <div className="eyebrow"><span className="pulse" /> PURRLIX <span className="eyebrow-divider">/</span> ORDER STATUS</div>
+        <h1>Order &amp; <span className="fire-text">payment status.</span></h1>
+        <p>Enter your Order ID to inspect payment status and invoice records.</p>
       </div>
 
       <form
@@ -975,6 +975,44 @@ type AdminOrderRecord = {
   }>;
 };
 
+export type FreeClaimRecord = {
+  id: number;
+  discordId: string;
+  discordUsername: string;
+  discordAvatar: string;
+  email: string;
+  runtime: string;
+  serverName: string;
+  orderNo: string;
+  orderStatus: string;
+  serverAddress: string;
+  serverNode: string;
+  panelUrl: string;
+  panelUsername: string;
+  serverStatus: string;
+  isBlacklisted?: boolean;
+  blacklistReason?: string;
+  joinedGuild: boolean;
+  feedbackRating: number | null;
+  feedbackMessage: string;
+  feedbackSource: string;
+  createdAt: string;
+};
+
+export type FeedbackRecord = {
+  id: number;
+  discordId: string;
+  discordUsername: string;
+  discordAvatar: string;
+  authorName: string;
+  rating: number;
+  message: string;
+  service: string;
+  runtime: string;
+  source: string;
+  createdAt: string;
+};
+
 export function AdminQueuePage({
   isSignedIn,
   onRequireLogin,
@@ -1051,6 +1089,23 @@ export function AdminQueuePage({
   });
   const [couponBusy, setCouponBusy] = useState(false);
   const [lastCreatedCoupon, setLastCreatedCoupon] = useState('');
+  const [freeClaims, setFreeClaims] = useState<FreeClaimRecord[]>([]);
+  const [adminFeedbacks, setAdminFeedbacks] = useState<FeedbackRecord[]>([]);
+  const [freeClaimsSearch, setFreeClaimsSearch] = useState('');
+  const [confirmBlacklistId, setConfirmBlacklistId] = useState<number | null>(null);
+  const [blacklistingId, setBlacklistingId] = useState<number | null>(null);
+
+  const loadFreeClaims = async () => {
+    try {
+      const resp = await fetch('/api/admin/free-claims', { credentials: 'same-origin', headers: purrlixAuthHeaders() });
+      if (!resp.ok) return;
+      const data = (await resp.json()) as { claims?: FreeClaimRecord[]; feedbacks?: FeedbackRecord[] };
+      setFreeClaims(data.claims || []);
+      setAdminFeedbacks(data.feedbacks || []);
+    } catch {
+      // Ignore transient error
+    }
+  };
 
   const loadCoupons = async () => {
     try {
@@ -1079,6 +1134,7 @@ export function AdminQueuePage({
       if (data.isAllowed !== false && data.isUnlocked) {
         void loadOrders();
         void loadCoupons();
+        void loadFreeClaims();
       }
     } catch {
       setAuthError('Could not check admin status.');
@@ -1121,6 +1177,7 @@ export function AdminQueuePage({
       setNeedsSetup(false);
       void loadOrders();
       void loadCoupons();
+      void loadFreeClaims();
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Unable to unlock Admin Queue.');
     }
@@ -1229,6 +1286,52 @@ export function AdminQueuePage({
       setBanner(`Deleted coupon ${code}.`);
     } catch (err) {
       setBanner(err instanceof Error ? err.message : 'Could not delete coupon.');
+    }
+  };
+
+  const deleteFeedback = async (feedbackId: number) => {
+    setBanner('');
+    try {
+      const resp = await fetch(`/api/admin/feedback/${feedbackId}`, {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: purrlixAuthHeaders(),
+      });
+      const data = (await resp.json()) as { ok?: boolean; error?: string };
+      if (!resp.ok) throw new Error(data.error || 'Could not delete feedback.');
+      setAdminFeedbacks((prev) => prev.filter((f) => f.id !== feedbackId));
+      setBanner('Feedback entry removed.');
+    } catch (err) {
+      setBanner(err instanceof Error ? err.message : 'Could not remove feedback.');
+    }
+  };
+
+  const blacklistFreeClaim = async (claim: FreeClaimRecord) => {
+    setBanner('');
+    setBlacklistingId(claim.id);
+    try {
+      const resp = await fetch(`/api/admin/free-claims/${claim.id}/blacklist`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: purrlixAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ reason: 'Violated Purrlix Bot Hosting Rules' }),
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        deletedServersCount?: number;
+        discordRoleAssigned?: boolean;
+        error?: string;
+      };
+      if (!resp.ok) throw new Error(data.error || 'Failed to blacklist creator.');
+      setConfirmBlacklistId(null);
+      setBanner(
+        `Blacklisted ${claim.discordUsername}: deleted ${data.deletedServersCount || 0} server(s) on Free Panel${data.discordRoleAssigned ? ' & added Discord Blacklist role' : ''}.`,
+      );
+      void loadFreeClaims();
+    } catch (err) {
+      setBanner(err instanceof Error ? err.message : 'Could not enforce blacklist.');
+    } finally {
+      setBlacklistingId(null);
     }
   };
 
@@ -1370,7 +1473,7 @@ export function AdminQueuePage({
           <h1>Orders, payment links &amp; provisioning.</h1>
           <p>Monitor incoming UPI &amp; crypto orders, generate shareable checkout links, and update server credentials.</p>
         </div>
-        <button type="button" className="button button-outline" onClick={loadOrders}>
+        <button type="button" className="button button-outline" onClick={() => { void loadOrders(); void loadCoupons(); void loadFreeClaims(); }}>
           <RefreshCw size={14} /> Refresh queue
         </button>
       </div>
@@ -1681,6 +1784,151 @@ export function AdminQueuePage({
                   </article>
                 );
               })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="px-admin-grid px-coupon-admin-grid">
+        <div className="client-card px-coupon-list-card">
+          <div className="client-card-head">
+            <div>
+              <span className="section-kicker">FREE BOT SERVER CREATORS (1 PER DISCORD)</span>
+              <h3>Discord Claims ({freeClaims.length})</h3>
+            </div>
+            <button type="button" className="client-text-button" onClick={loadFreeClaims}>
+              <RefreshCw size={13} /> Refresh
+            </button>
+          </div>
+          <label className="client-search">
+            <Search />
+            <input
+              value={freeClaimsSearch}
+              onChange={(e) => setFreeClaimsSearch(e.target.value)}
+              placeholder="Search Discord username, ID, email, server name"
+            />
+          </label>
+          {freeClaims.length === 0 ? (
+            <p className="client-muted">No Discord Free Bot claims recorded yet.</p>
+          ) : (
+            <div className="px-coupon-list">
+              {freeClaims
+                .filter((c) =>
+                  `${c.discordUsername} ${c.discordId} ${c.email} ${c.serverName} ${c.runtime} ${c.orderNo}`
+                    .toLowerCase()
+                    .includes(freeClaimsSearch.toLowerCase()),
+                )
+                .map((claim) => (
+                  <article key={claim.id} className="px-coupon-item px-free-claim-admin-item">
+                    <div className="px-coupon-item-top">
+                      <div className="px-admin-claim-user">
+                        {claim.discordAvatar ? (
+                          <img className="px-admin-discord-avatar" src={claim.discordAvatar} alt="" />
+                        ) : (
+                          <span className="px-admin-discord-fallback"><Bot size={14} /></span>
+                        )}
+                        <div>
+                          <strong>{claim.discordUsername}</strong>
+                          <small className="px-admin-claim-sub">Discord ID: <code>{claim.discordId}</code> · {claim.email}</small>
+                        </div>
+                      </div>
+                      <span className={`client-status ${claim.isBlacklisted ? 'bad' : claim.serverStatus === 'Active' ? 'good' : 'waiting'}`}>
+                        <i />{claim.serverStatus}
+                      </span>
+                    </div>
+                    <div className="px-coupon-item-meta">
+                      <span>Server: <b>{claim.serverName}</b></span>
+                      <span>Runtime: <b>{claim.runtime}</b></span>
+                      <span>Order: <b>{claim.orderNo || '—'}</b></span>
+                      {claim.serverAddress && <span>Address: <code>{claim.serverAddress}</code></span>}
+                      {claim.panelUsername && <span>Panel ID: <b>{claim.panelUsername}</b></span>}
+                      <span>
+                        <UserCheck size={12} style={{ verticalAlign: '-2px', marginRight: 3 }} />
+                        Guild Join: <b>{claim.joinedGuild ? 'Verified' : 'Pending'}</b>
+                      </span>
+                    </div>
+                    {claim.feedbackMessage && (
+                      <div className="px-admin-claim-feedback">
+                        <span>★ {claim.feedbackRating || 5}/5 ({claim.feedbackSource || 'site'}):</span> {claim.feedbackMessage}
+                      </div>
+                    )}
+                    <div className="px-coupon-item-actions">
+                      {claim.isBlacklisted ? (
+                        <small className="px-admin-claim-sub">Blacklisted: {claim.blacklistReason || 'Violated Bot Hosting Rules'}</small>
+                      ) : confirmBlacklistId === claim.id ? (
+                        <>
+                          <button
+                            type="button"
+                            className="button button-outline px-coupon-mini-btn px-coupon-del-btn"
+                            disabled={blacklistingId === claim.id}
+                            onClick={() => void blacklistFreeClaim(claim)}
+                          >
+                            <Trash2 size={12} /> {blacklistingId === claim.id ? 'Deleting & Blacklisting…' : 'Confirm Delete Server & Blacklist'}
+                          </button>
+                          <button
+                            type="button"
+                            className="button button-outline px-coupon-mini-btn"
+                            onClick={() => setConfirmBlacklistId(null)}
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="button button-outline px-coupon-mini-btn px-coupon-del-btn"
+                          onClick={() => setConfirmBlacklistId(claim.id)}
+                        >
+                          <Lock size={12} /> Delete Server &amp; Blacklist
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                ))}
+            </div>
+          )}
+        </div>
+
+        <div className="client-card px-coupon-list-card">
+          <div className="client-card-head">
+            <div>
+              <span className="section-kicker">VERIFIED #FEEDBACK STREAM</span>
+              <h3>Community Feedback ({adminFeedbacks.length})</h3>
+            </div>
+            <MessageSquare size={18} />
+          </div>
+          {adminFeedbacks.length === 0 ? (
+            <p className="client-muted">No feedback submitted on #feedback or synced from Discord yet.</p>
+          ) : (
+            <div className="px-coupon-list">
+              {adminFeedbacks.map((fb) => (
+                <article key={fb.id} className="px-coupon-item">
+                  <div className="px-coupon-item-top">
+                    <div className="px-admin-claim-user">
+                      {fb.discordAvatar ? (
+                        <img className="px-admin-discord-avatar" src={fb.discordAvatar} alt="" />
+                      ) : (
+                        <span className="px-admin-discord-fallback"><Star size={13} /></span>
+                      )}
+                      <div>
+                        <strong>{fb.authorName}</strong>
+                        <small className="px-admin-claim-sub">
+                          {'★'.repeat(fb.rating)}{'☆'.repeat(Math.max(0, 5 - fb.rating))} · {fb.service}{fb.runtime ? ` (${fb.runtime})` : ''} · {fb.source}
+                        </small>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="button button-outline px-coupon-mini-btn px-coupon-del-btn"
+                      aria-label={`Remove feedback from ${fb.authorName}`}
+                      onClick={() => void deleteFeedback(fb.id)}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                  <p className="px-admin-feedback-body">{fb.message}</p>
+                </article>
+              ))}
             </div>
           )}
         </div>

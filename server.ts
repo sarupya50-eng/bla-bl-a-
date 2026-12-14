@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
@@ -189,6 +190,41 @@ db.exec(`
     created_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS coupons_code_idx ON coupons(code);
+
+  CREATE TABLE IF NOT EXISTS free_bot_claims (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    discord_id TEXT NOT NULL UNIQUE,
+    discord_username TEXT NOT NULL DEFAULT '',
+    discord_avatar TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    order_id INTEGER REFERENCES orders(id) ON DELETE CASCADE,
+    server_id INTEGER REFERENCES client_servers(id) ON DELETE SET NULL,
+    runtime TEXT NOT NULL,
+    server_name TEXT NOT NULL DEFAULT '',
+    panel_username TEXT NOT NULL DEFAULT '',
+    joined_guild INTEGER NOT NULL DEFAULT 0,
+    feedback_id INTEGER,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS feedbacks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    discord_id TEXT NOT NULL DEFAULT '',
+    discord_username TEXT NOT NULL DEFAULT '',
+    discord_avatar TEXT NOT NULL DEFAULT '',
+    author_name TEXT NOT NULL DEFAULT '',
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    rating INTEGER NOT NULL DEFAULT 5,
+    message TEXT NOT NULL,
+    service TEXT NOT NULL DEFAULT 'Free Bot Hosting',
+    runtime TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'site',
+    discord_message_id TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS feedbacks_discord_idx ON feedbacks(discord_id);
+  CREATE UNIQUE INDEX IF NOT EXISTS feedbacks_discord_msg_idx ON feedbacks(discord_message_id) WHERE discord_message_id != '';
 `);
 
 // Lightweight additive migrations keep pre-existing SQLite files compatible.
@@ -219,6 +255,12 @@ ensureColumn('orders', 'coupon_code', "TEXT NOT NULL DEFAULT ''");
 ensureColumn('orders', 'discount_inr', 'REAL NOT NULL DEFAULT 0');
 ensureColumn('coupons', 'target_plan', "TEXT NOT NULL DEFAULT ''");
 ensureColumn('coupons', 'target_plan_label', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('free_bot_claims', 'panel_url', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('free_bot_claims', 'server_address', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('free_bot_claims', 'source', "TEXT NOT NULL DEFAULT 'website'");
+ensureColumn('free_bot_claims', 'is_blacklisted', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('free_bot_claims', 'blacklist_reason', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('free_bot_claims', 'claim_status', "TEXT NOT NULL DEFAULT 'Active'");
 db.exec("DELETE FROM client_servers WHERE order_id IN (SELECT id FROM orders WHERE status IN ('PENDING_PAYMENT', 'EXPIRED'))");
 
 function runTransaction<T>(fn: () => T): T {
@@ -374,6 +416,17 @@ for (const plan of botSpecs) {
   }
 }
 
+CATALOG.set('bot-free', {
+  id: 'bot-free',
+  service: 'Bot Hosting · Free',
+  title: 'Free 1 GB Bot',
+  priceInr: 0,
+  ram: '1 GB',
+  cpu: '100%',
+  storage: '5 GB SSD',
+  allowedLocations: ['America'],
+});
+
 const ADDONS: Record<string, { id: string; title: string; service: string; priceInr: number }> = {
   'addon-dedicated-ip': { id: 'addon-dedicated-ip', title: 'Dedicated IPv4 Address', service: 'Add-on', priceInr: 149 },
   'addon-extra-backups': { id: 'addon-extra-backups', title: 'Extra Daily Backups (+3 slots)', service: 'Add-on', priceInr: 79 },
@@ -409,7 +462,7 @@ type CatalogPlanOption = {
 
 const CATALOG_PLAN_MAP = new Map<string, CatalogPlanOption>();
 for (const entry of CATALOG.values()) {
-  if (entry.service === 'Add-on') continue;
+  if (entry.service === 'Add-on' || entry.id === 'bot-free') continue;
   const planKey = `${entry.service}::${entry.title}`;
   if (CATALOG_PLAN_MAP.has(planKey)) continue;
   const svc = entry.service.toLowerCase();
@@ -558,6 +611,7 @@ app.use(helmet({
   hsts: isProduction ? undefined : false,
 }));
 app.use(express.json({ limit: '64kb', type: 'application/json' }));
+app.use(cookieParser());
 
 const cookieName = 'purrlix.sid';
 const sessionMaxAge = 30 * 24 * 60 * 60 * 1000;
@@ -1195,6 +1249,7 @@ type OrderLineItem = {
   id: string;
   service: string;
   title: string;
+  customName?: string;
   location: string;
   runtime?: BotRuntime;
   priceInr: number;
@@ -2010,6 +2065,536 @@ async function provisionPanelAccountAndServers(
   return null;
 }
 
+function getFreePanelConfig() {
+  const url = (process.env.FREE_PANEL_URL || '').trim().replace(/\/+$/, '');
+  const apiKey = (process.env.FREE_PANEL_API_KEY || '').trim();
+  const nodeId = Number(process.env.FREE_PANEL_NODE_ID || 1) || 1;
+  const nestId = Number(process.env.FREE_PANEL_BOT_NEST_ID || 5) || 5;
+  const nodejsEggId = Number(process.env.FREE_PANEL_BOT_EGG_NODEJS || 16) || 16;
+  const pythonEggId = Number(process.env.FREE_PANEL_BOT_EGG_PYTHON || 15) || 15;
+  const emailDomain = (process.env.FREE_PANEL_EMAIL_DOMAIN || 'phoenixcloud.bond').trim().toLowerCase();
+  return { url, apiKey, nodeId, nestId, nodejsEggId, pythonEggId, emailDomain };
+}
+
+function extractDiscordIdFromPterodactylUser(attrs: {
+  external_id?: string | null;
+  username?: string | null;
+  email?: string | null;
+}, emailDomain: string): string {
+  const ext = (attrs.external_id || '').trim();
+  if (/^\d{15,22}$/.test(ext)) return ext;
+  const email = (attrs.email || '').trim().toLowerCase();
+  const domainSuffix = `@${emailDomain}`;
+  if (email.endsWith(domainSuffix)) {
+    const local = email.slice(0, -domainSuffix.length);
+    if (/^\d{15,22}$/.test(local)) return local;
+  }
+  const uname = (attrs.username || '').trim();
+  if (uname.startsWith('pc_') && /^\d{15,22}$/.test(uname.slice(3))) {
+    return uname.slice(3);
+  }
+  return '';
+}
+
+async function syncExistingFreePanelClaims(force = false): Promise<void> {
+  const cfg = getFreePanelConfig();
+  if (!cfg.url || !cfg.apiKey) return;
+
+  const now = Date.now();
+  const store = oauthGlobalStore as { __purrlixLastFreePanelSyncAt?: number };
+  if (!force && store.__purrlixLastFreePanelSyncAt && now - store.__purrlixLastFreePanelSyncAt < 60_000) return;
+  store.__purrlixLastFreePanelSyncAt = now;
+
+  const headers = { Authorization: `Bearer ${cfg.apiKey}`, Accept: 'application/json' };
+  try {
+    const nodeResp = await fetch(`${cfg.url}/api/application/nodes/${cfg.nodeId}`, {
+      headers,
+      signal: AbortSignal.timeout(6000),
+    }).catch(() => null);
+    const nodeJson = nodeResp?.ok
+      ? ((await nodeResp.json().catch(() => null)) as { attributes?: { name?: string; fqdn?: string } } | null)
+      : null;
+    const nodeHost = nodeJson?.attributes?.fqdn || new URL(cfg.url).hostname;
+
+    type PteroUser = {
+      attributes: {
+        id: number;
+        external_id?: string | null;
+        username?: string;
+        email?: string;
+        first_name?: string;
+        last_name?: string;
+        created_at?: string;
+        relationships?: {
+          servers?: {
+            data?: Array<{
+              attributes: {
+                id: number;
+                identifier?: string;
+                name?: string;
+                egg?: number;
+                created_at?: string;
+              };
+            }>;
+          };
+        };
+      };
+    };
+
+    const insertStmt = db.prepare(`
+      INSERT OR IGNORE INTO free_bot_claims (
+        discord_id, discord_username, discord_avatar, email, user_id, order_id, server_id,
+        runtime, server_name, panel_username, joined_guild, feedback_id, panel_url, server_address, source,
+        is_blacklisted, blacklist_reason, claim_status, created_at
+      ) VALUES (?, ?, '', ?, NULL, NULL, NULL, ?, ?, ?, 1, NULL, ?, ?, 'discord_bot_panel', 0, '', ?, ?)
+    `);
+
+    for (let page = 1; page <= 10; page += 1) {
+      const resp = await fetch(`${cfg.url}/api/application/users?per_page=100&page=${page}&include=servers`, {
+        headers,
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!resp.ok) break;
+      const json = (await resp.json().catch(() => null)) as {
+        data?: PteroUser[];
+        meta?: { pagination?: { current_page?: number; total_pages?: number } };
+      } | null;
+      const users = json?.data || [];
+      for (const u of users) {
+        const a = u.attributes;
+        const discordId = extractDiscordIdFromPterodactylUser(a, cfg.emailDomain);
+        if (!discordId) continue;
+        const servers = a.relationships?.servers?.data || [];
+        const firstSrv = servers[0]?.attributes;
+        const runtime = firstSrv ? (firstSrv.egg === cfg.pythonEggId ? 'Python' : 'Node.js') : 'Node.js';
+        const serverName = firstSrv
+          ? (firstSrv.name || `Bot #${firstSrv.id}`).slice(0, 80)
+          : 'Previously Claimed (Server Deleted)';
+        const displayName = firstSrv?.name
+          ? firstSrv.name.split('-')[0]
+          : (a.first_name && a.first_name !== 'User' ? a.first_name : a.username || discordId);
+        const createdAt = firstSrv?.created_at || a.created_at || new Date().toISOString();
+        const claimStatus = firstSrv ? 'Active' : 'Server Deleted';
+        insertStmt.run(
+          discordId,
+          displayName,
+          (a.email || '').toLowerCase(),
+          runtime,
+          serverName,
+          a.username || '',
+          `${cfg.url}/`,
+          firstSrv && nodeHost ? `${nodeHost} (${firstSrv.identifier || firstSrv.id})` : '',
+          claimStatus,
+          createdAt,
+        );
+      }
+      const totalPages = json?.meta?.pagination?.total_pages || 1;
+      if (page >= totalPages) break;
+    }
+  } catch (err) {
+    console.warn('Free panel existing claims sync failed:', err instanceof Error ? err.message : String(err));
+  }
+}
+
+async function lookupLiveFreePanelExistingServer(discordId: string, email?: string): Promise<{
+  panelUsername: string;
+  serverName: string;
+  runtime: string;
+  panelUrl: string;
+  serverAddress: string;
+  status: string;
+  createdAt: string;
+} | null> {
+  const cfg = getFreePanelConfig();
+  if (!cfg.url || !cfg.apiKey) return null;
+  const headers = { Authorization: `Bearer ${cfg.apiKey}`, Accept: 'application/json' };
+  const botEmail = `${discordId}@${cfg.emailDomain}`.toLowerCase();
+  const botUsername = `pc_${discordId}`;
+  const queryUrls = [
+    `${cfg.url}/api/application/users?filter[email]=${encodeURIComponent(botEmail)}&include=servers`,
+    `${cfg.url}/api/application/users?filter[username]=${encodeURIComponent(botUsername)}&include=servers`,
+    `${cfg.url}/api/application/users?filter[external_id]=${encodeURIComponent(discordId)}&include=servers`,
+    ...(email && email.trim().toLowerCase() !== botEmail
+      ? [`${cfg.url}/api/application/users?filter[email]=${encodeURIComponent(email.trim().toLowerCase())}&include=servers`]
+      : []),
+  ];
+
+  type PteroLookupUser = {
+    attributes: {
+      external_id?: string | null;
+      username?: string;
+      email?: string;
+      created_at?: string;
+      relationships?: { servers?: { data?: Array<{ attributes: { id: number; identifier?: string; name?: string; egg?: number; created_at?: string } }> } };
+    };
+  };
+
+  try {
+    for (const url of queryUrls) {
+      const resp = await fetch(url, {
+        headers,
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!resp.ok) continue;
+      const json = (await resp.json().catch(() => null)) as { data?: PteroLookupUser[] } | null;
+      for (const u of json?.data || []) {
+        const a = u.attributes;
+        const matchedId = extractDiscordIdFromPterodactylUser(a, cfg.emailDomain);
+        const emailMatch = email && (a.email || '').toLowerCase() === email.trim().toLowerCase();
+        if (matchedId !== discordId && !emailMatch) continue;
+        const srvs = a.relationships?.servers?.data || [];
+        if (srvs.length > 0) {
+          const s = srvs[0].attributes;
+          return {
+            panelUsername: a.username || '',
+            serverName: s.name || `Bot #${s.id}`,
+            runtime: s.egg === cfg.pythonEggId ? 'Python' : 'Node.js',
+            panelUrl: `${cfg.url}/`,
+            serverAddress: s.identifier ? `${new URL(cfg.url).hostname} (${s.identifier})` : '',
+            status: 'Active',
+            createdAt: s.created_at || a.created_at || new Date().toISOString(),
+          };
+        }
+        // User already exists with Discord bot account (e.g., server was deleted earlier): still block re-claim.
+        if (matchedId === discordId) {
+          return {
+            panelUsername: a.username || botUsername,
+            serverName: 'Previously Claimed (Server Deleted)',
+            runtime: 'Node.js',
+            panelUrl: `${cfg.url}/`,
+            serverAddress: '',
+            status: 'Server Deleted',
+            createdAt: a.created_at || new Date().toISOString(),
+          };
+        }
+      }
+    }
+  } catch {
+    // Non-fatal fallback
+  }
+  return null;
+}
+
+async function deleteAllFreePanelServersForUser(discordId: string, email?: string): Promise<number> {
+  const cfg = getFreePanelConfig();
+  if (!cfg.url || !cfg.apiKey) return 0;
+  const headers = { Authorization: `Bearer ${cfg.apiKey}`, Accept: 'application/json' };
+  const botEmail = `${discordId}@${cfg.emailDomain}`.toLowerCase();
+  const botUsername = `pc_${discordId}`;
+  const candidateEmails = new Set<string>([botEmail]);
+  if (email && email.trim()) candidateEmails.add(email.trim().toLowerCase());
+  const claimRow = db.prepare('SELECT email, panel_username FROM free_bot_claims WHERE discord_id = ?').get(discordId) as
+    | { email: string; panel_username: string }
+    | undefined;
+  if (claimRow?.email) candidateEmails.add(claimRow.email.trim().toLowerCase());
+
+  const queryUrls = [
+    ...Array.from(candidateEmails).map((em) => `${cfg.url}/api/application/users?filter[email]=${encodeURIComponent(em)}&include=servers`),
+    `${cfg.url}/api/application/users?filter[username]=${encodeURIComponent(botUsername)}&include=servers`,
+    ...(claimRow?.panel_username && claimRow.panel_username !== botUsername
+      ? [`${cfg.url}/api/application/users?filter[username]=${encodeURIComponent(claimRow.panel_username)}&include=servers`]
+      : []),
+  ];
+
+  const deletedIds = new Set<number>();
+  for (const url of queryUrls) {
+    try {
+      const resp = await fetch(url, { headers, signal: AbortSignal.timeout(7000) });
+      if (!resp.ok) continue;
+      const json = (await resp.json().catch(() => null)) as {
+        data?: Array<{
+          attributes: {
+            external_id?: string | null;
+            username?: string;
+            email?: string;
+            relationships?: { servers?: { data?: Array<{ attributes: { id: number } }> } };
+          };
+        }>;
+      } | null;
+      for (const u of json?.data || []) {
+        const a = u.attributes;
+        const matchedDiscordId = extractDiscordIdFromPterodactylUser(a, cfg.emailDomain);
+        const matchesUser =
+          matchedDiscordId === discordId ||
+          candidateEmails.has((a.email || '').toLowerCase()) ||
+          (claimRow?.panel_username && a.username === claimRow.panel_username);
+        if (!matchesUser) continue;
+        for (const srv of a.relationships?.servers?.data || []) {
+          const srvId = srv.attributes.id;
+          if (!srvId || deletedIds.has(srvId)) continue;
+          const delResp = await fetch(`${cfg.url}/api/application/servers/${srvId}/force`, {
+            method: 'DELETE',
+            headers,
+            signal: AbortSignal.timeout(10000),
+          }).catch(() => null);
+          if (delResp && (delResp.ok || delResp.status === 204 || delResp.status === 404)) {
+            deletedIds.add(srvId);
+          }
+        }
+      }
+    } catch {
+      // Continue best-effort cleanup
+    }
+  }
+  return deletedIds.size;
+}
+
+async function provisionPterodactylFreeBot(
+  order: OrderRow,
+  botServers: Array<{ id: number; service: string; name: string; plan: string; location: string; ram: string; cpu: string; storage: string }>,
+): Promise<PanelProvisionResult | null> {
+  const cfg = getFreePanelConfig();
+  if (!cfg.url || !cfg.apiKey || !botServers.length) return null;
+
+  const headers = {
+    Authorization: `Bearer ${cfg.apiKey}`,
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+  };
+
+  let orderItems: OrderLineItem[] = [];
+  try {
+    orderItems = JSON.parse(order.items_json) as OrderLineItem[];
+  } catch {
+    orderItems = [];
+  }
+
+  const desiredUsername = (order.panel_username || '').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 32);
+  const desiredPassword = decryptPanelSecret(order.panel_password_enc);
+
+  let panelUserId: number | undefined;
+  let panelUsername = '';
+  let tempPassword: string | undefined;
+  let createdNewAccount = false;
+
+  try {
+    // 1. Lookup Pterodactyl user by email
+    const lookupResp = await fetch(`${cfg.url}/api/application/users?filter[email]=${encodeURIComponent(order.customer_email)}`, {
+      headers,
+      signal: AbortSignal.timeout(7000),
+    });
+    if (lookupResp.ok) {
+      const lookupJson = (await lookupResp.json().catch(() => null)) as {
+        data?: Array<{ attributes: { id: number; username: string; email: string; first_name?: string; last_name?: string } }>;
+      } | null;
+      const existing = (lookupJson?.data || []).find((u) => u.attributes.email.toLowerCase() === order.customer_email.toLowerCase());
+      if (existing?.attributes.id) {
+        panelUserId = existing.attributes.id;
+        panelUsername = existing.attributes.username;
+        if (desiredUsername.length >= 3 || desiredPassword.length >= 8) {
+          const patchResp = await fetch(`${cfg.url}/api/application/users/${panelUserId}`, {
+            method: 'PATCH',
+            headers,
+            body: JSON.stringify({
+              email: existing.attributes.email,
+              username: desiredUsername.length >= 3 ? desiredUsername : existing.attributes.username,
+              first_name: existing.attributes.first_name || 'Purrlix',
+              last_name: existing.attributes.last_name || 'User',
+              ...(desiredPassword.length >= 8 ? { password: desiredPassword } : {}),
+            }),
+            signal: AbortSignal.timeout(7000),
+          }).catch(() => null);
+          if (patchResp?.ok) {
+            if (desiredUsername.length >= 3) panelUsername = desiredUsername;
+            if (desiredPassword.length >= 8) tempPassword = desiredPassword;
+          }
+        }
+      }
+    }
+
+    // 2. Create Pterodactyl user if missing
+    if (!panelUserId) {
+      const emailPrefix = order.customer_email.split('@')[0].toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 14) || 'user';
+      const candidateUsername = desiredUsername.length >= 3
+        ? desiredUsername
+        : `px_${emailPrefix}_${crypto.randomBytes(2).toString('hex')}`;
+      const generatedPassword = desiredPassword.length >= 8
+        ? desiredPassword
+        : `${crypto.randomBytes(10).toString('base64url')}!Px9`;
+      const { firstName, lastName } = splitCustomerName(order.customer_name, order.customer_email);
+
+      let createResp = await fetch(`${cfg.url}/api/application/users`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          email: order.customer_email,
+          username: candidateUsername,
+          first_name: firstName,
+          last_name: lastName,
+          password: generatedPassword,
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!createResp.ok && desiredUsername.length >= 3) {
+        // Fallback username if custom username already taken
+        const fallbackUsername = `${candidateUsername.slice(0, 24)}_${crypto.randomBytes(2).toString('hex')}`;
+        createResp = await fetch(`${cfg.url}/api/application/users`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            email: order.customer_email,
+            username: fallbackUsername,
+            first_name: firstName,
+            last_name: lastName,
+            password: generatedPassword,
+          }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (createResp.ok) {
+          const j = (await createResp.json().catch(() => null)) as { attributes?: { id?: number; username?: string } } | null;
+          panelUserId = j?.attributes?.id;
+          panelUsername = j?.attributes?.username || fallbackUsername;
+          tempPassword = generatedPassword;
+          createdNewAccount = true;
+        }
+      } else if (createResp.ok) {
+        const j = (await createResp.json().catch(() => null)) as { attributes?: { id?: number; username?: string } } | null;
+        panelUserId = j?.attributes?.id;
+        panelUsername = j?.attributes?.username || candidateUsername;
+        tempPassword = generatedPassword;
+        createdNewAccount = true;
+      } else {
+        const errText = await createResp.text().catch(() => '');
+        console.warn('Free Pterodactyl user creation failed:', createResp.status, errText.slice(0, 220));
+      }
+    }
+
+    // 3. Find node details + unassigned allocations on FREE_PANEL_NODE_ID
+    const serverMap = new Map<number, { address?: string; nodeName?: string; identifier?: string }>();
+    if (panelUserId) {
+      const nodeResp = await fetch(`${cfg.url}/api/application/nodes/${cfg.nodeId}`, {
+        headers,
+        signal: AbortSignal.timeout(7000),
+      }).catch(() => null);
+      const nodeJson = nodeResp?.ok
+        ? ((await nodeResp.json().catch(() => null)) as { attributes?: { id?: number; name?: string; fqdn?: string } } | null)
+        : null;
+      const nodeLabel = nodeJson?.attributes?.name || nodeJson?.attributes?.fqdn || `Node #${cfg.nodeId}`;
+      const nodeFqdn = nodeJson?.attributes?.fqdn || new URL(cfg.url).hostname;
+
+      const freeAllocations: Array<{ id: number; ip: string; alias?: string | null; port: number }> = [];
+      for (let page = 1; page <= 5 && freeAllocations.length < botServers.length; page += 1) {
+        const allocResp = await fetch(`${cfg.url}/api/application/nodes/${cfg.nodeId}/allocations?per_page=100&page=${page}`, {
+          headers,
+          signal: AbortSignal.timeout(7000),
+        }).catch(() => null);
+        if (!allocResp?.ok) break;
+        const allocJson = (await allocResp.json().catch(() => null)) as {
+          data?: Array<{ attributes: { id: number; ip: string; alias?: string | null; port: number; assigned: boolean } }>;
+          meta?: { pagination?: { total_pages?: number } };
+        } | null;
+        for (const row of allocJson?.data || []) {
+          if (!row.attributes.assigned) freeAllocations.push(row.attributes);
+        }
+        if (page >= (allocJson?.meta?.pagination?.total_pages || 1)) break;
+      }
+
+      const eggsResp = await fetch(`${cfg.url}/api/application/nests/${cfg.nestId}/eggs?include=variables`, {
+        headers,
+        signal: AbortSignal.timeout(7000),
+      }).catch(() => null);
+      type PteroEgg = {
+        attributes: {
+          id: number;
+          name: string;
+          docker_image?: string;
+          startup?: string;
+          relationships?: { variables?: { data?: Array<{ attributes: { env_variable: string; default_value?: string } }> } };
+        };
+      };
+      const eggsJson = eggsResp?.ok
+        ? ((await eggsResp.json().catch(() => null)) as { data?: PteroEgg[] } | null)
+        : null;
+      const eggsList = eggsJson?.data || [];
+
+      for (const srv of botServers) {
+        const matchedItem = orderItems.find((i) => i.service.toLowerCase().includes('bot'));
+        const runtime = normalizeBotRuntime(matchedItem?.runtime || srv.plan.split('·')[1]);
+        const targetEggId = runtime === 'Python' ? cfg.pythonEggId : cfg.nodejsEggId;
+        const matchedEgg = eggsList.find((e) => e.attributes.id === targetEggId) || eggsList[0];
+        const allocation = freeAllocations.shift();
+
+        if (!matchedEgg || !allocation) {
+          console.warn(`Free Pterodactyl server skipped: egg=${targetEggId}, alloc=${allocation?.id || 'none'}`);
+          continue;
+        }
+
+        const envVars: Record<string, string> = {};
+        for (const v of matchedEgg.attributes.relationships?.variables?.data || []) {
+          envVars[v.attributes.env_variable] = String(v.attributes.default_value ?? '');
+        }
+        envVars.USER_UPLOAD = '1';
+        if (runtime === 'Python' && !envVars.PY_FILE) envVars.PY_FILE = 'app.py';
+        if (runtime === 'Node.js' && !envVars.MAIN_FILE) envVars.MAIN_FILE = 'index.js';
+
+        const ramMb = Math.max(512, (parseInt(srv.ram, 10) || 1) * 1024);
+        const diskMb = Math.max(1024, (parseInt(srv.storage, 10) || 5) * 1024);
+        const cpuPct = parseInt(srv.cpu, 10) || 100;
+
+        const createSrvResp = await fetch(`${cfg.url}/api/application/servers`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            name: `${srv.name} [${runtime}]`,
+            description: `Purrlix Free Bot · ${order.order_no}`,
+            user: panelUserId,
+            egg: matchedEgg.attributes.id,
+            docker_image: matchedEgg.attributes.docker_image || (runtime === 'Python' ? 'ghcr.io/pterodactyl/yolks:python_3.13' : 'ghcr.io/pterodactyl/yolks:nodejs_25'),
+            startup: matchedEgg.attributes.startup || '',
+            environment: envVars,
+            limits: {
+              memory: ramMb,
+              swap: 0,
+              disk: diskMb,
+              io: 500,
+              cpu: cpuPct,
+            },
+            feature_limits: {
+              databases: 1,
+              allocations: 1,
+              backups: 2,
+            },
+            allocation: {
+              default: allocation.id,
+            },
+            external_id: `${order.order_no}-${srv.id}`,
+          }),
+          signal: AbortSignal.timeout(12000),
+        });
+
+        if (createSrvResp.ok) {
+          const srvJson = (await createSrvResp.json().catch(() => null)) as {
+            attributes?: { identifier?: string; id?: number };
+          } | null;
+          const host = allocation.alias || (allocation.ip && allocation.ip !== '0.0.0.0' ? allocation.ip : nodeFqdn);
+          serverMap.set(srv.id, {
+            address: `${host}:${allocation.port}`,
+            nodeName: nodeLabel,
+            identifier: srvJson?.attributes?.identifier || String(srvJson?.attributes?.id || ''),
+          });
+        } else {
+          const errText = await createSrvResp.text().catch(() => '');
+          console.warn('Free Pterodactyl server creation failed:', createSrvResp.status, errText.slice(0, 260));
+        }
+      }
+    }
+
+    if (panelUsername || panelUserId) {
+      return {
+        panelUserId,
+        panelUsername: panelUsername || `px_${order.order_no.toLowerCase()}`,
+        panelUrl: `${cfg.url}/`,
+        tempPassword,
+        createdNewAccount,
+        serverMap,
+      };
+    }
+  } catch (err) {
+    console.warn('Free Pterodactyl provisioning error:', err instanceof Error ? err.message : String(err));
+  }
+  return null;
+}
+
 async function ensureWebsiteAccountForOrder(order: OrderRow): Promise<{ userId: number; createdNewWebsiteAccount: boolean }> {
   const email = order.customer_email.trim().toLowerCase();
   const existing = findUserByEmailStmt.get(email) as UserRow | undefined;
@@ -2167,7 +2752,7 @@ const activeConfirmations = new Set<number>();
 async function confirmAndFulfillOrder(
   orderId: number,
   txRefs: string[],
-  source: 'IMAP_AUTO' | 'PAYRAM_AUTO' | 'CHAIN_RPC_AUTO' | 'ADMIN_MANUAL',
+  source: 'IMAP_AUTO' | 'PAYRAM_AUTO' | 'CHAIN_RPC_AUTO' | 'ADMIN_MANUAL' | 'DISCORD_FREE_BOT',
   rawMeta = '',
 ): Promise<{ ok: boolean; reason?: string; order?: OrderRow }> {
   if (activeConfirmations.has(orderId)) return { ok: false, reason: 'Confirmation in progress' };
@@ -2239,7 +2824,7 @@ async function confirmAndFulfillOrder(
               updatedOrder.id,
               invoice?.id ?? null,
               item.service,
-              `${item.title} ${item.service.split('·')[0].trim()}`.slice(0, 100),
+              (item.customName ? item.customName : `${item.title} ${item.service.split('·')[0].trim()}`).slice(0, 100),
               planLabel,
               item.location || 'Custom',
               item.ram || 'Custom',
@@ -2267,12 +2852,15 @@ async function confirmAndFulfillOrder(
     const { createdNewWebsiteAccount } = await ensureWebsiteAccountForOrder(confirmed.order);
     const botServers = confirmed.servers.filter((srv) => srv.service.toLowerCase().includes('bot'));
     const hasBotServers = botServers.length > 0;
+    const isFreeBotOrder = confirmed.order.payment_method === 'FREE_BOT' || botServers.some((s) => s.service === 'Bot Hosting · Free');
+    const freeCfg = getFreePanelConfig();
+    const useSeparateFreePanel = isFreeBotOrder && Boolean(freeCfg.url && freeCfg.apiKey);
 
-    // Auto-creation (control panel user + server container + provisioning webhook) runs strictly for Bot Hosting orders.
+    // Auto-creation: Free Bot Hosting routes to FREE_PANEL_URL (Pterodactyl), Paid Bot Hosting routes to PANEL_URL (FeatherPanel).
     const [webhookData, panelResult] = hasBotServers
       ? await Promise.all([
-          triggerProvisioningWebhook(confirmed.order, confirmed.invoiceNo, botServers),
-          provisionPanelAccountAndServers(confirmed.order, botServers),
+          useSeparateFreePanel ? Promise.resolve(null) : triggerProvisioningWebhook(confirmed.order, confirmed.invoiceNo, botServers),
+          useSeparateFreePanel ? provisionPterodactylFreeBot(confirmed.order, botServers) : provisionPanelAccountAndServers(confirmed.order, botServers),
         ])
       : [null, null];
 
@@ -2287,8 +2875,10 @@ async function confirmAndFulfillOrder(
       address: string; nodeName: string; panelUrl: string; panelUsername: string; status: string;
     }> = [];
 
-    const panelKeyConfigured = Boolean((process.env.PANEL_API_KEY || '').trim());
-    const webhookConfigured = Boolean((process.env.PROVISION_WEBHOOK || '').trim());
+    const panelKeyConfigured = isFreeBotOrder
+      ? Boolean(freeCfg.apiKey || (process.env.PANEL_API_KEY || '').trim())
+      : Boolean((process.env.PANEL_API_KEY || '').trim());
+    const webhookConfigured = !useSeparateFreePanel && Boolean((process.env.PROVISION_WEBHOOK || '').trim());
     let allServersActive = confirmed.servers.length > 0;
 
     runTransaction(() => {
@@ -2299,6 +2889,7 @@ async function confirmAndFulfillOrder(
         const isBot = srv.service.toLowerCase().includes('bot');
         if (isBot) {
           const defaults = defaultNodeForLocation(srv.location, srv.service);
+          const defaultPanelUrl = useSeparateFreePanel ? `${freeCfg.url}/` : defaults.panelUrl;
           const wh = webhookData?.servers?.find((s) => s.id === srv.id) || webhookData?.servers?.[idx];
           const panelSrv = panelResult?.serverMap.get(srv.id);
           const autoCreatedLive = Boolean(wh || panelSrv);
@@ -2306,9 +2897,9 @@ async function confirmAndFulfillOrder(
 
           if (requireLivePanelSuccess && !autoCreatedLive) {
             allServersActive = false;
-            const panelUrl = panelResult?.panelUrl || defaults.panelUrl;
+            const panelUrl = panelResult?.panelUrl || defaultPanelUrl;
             const panelUsername = panelResult?.panelUsername || confirmed.order.panel_username || '';
-            const credentialsNote = 'Payment verified — panel auto-creation did not finish (check available allocations/spell). Team notified.';
+            const credentialsNote = 'Payment verified — panel auto-creation did not finish (check available allocations/egg). Team notified.';
             updateServerStmt.run('', '', panelUrl, panelUsername, credentialsNote, 'Provisioning', srv.id);
             emailedServers.push({ name: srv.name, service: srv.service, plan: srv.plan, location: srv.location, address: '', nodeName: '', panelUrl, panelUsername, status: 'Provisioning' });
             return;
@@ -2316,7 +2907,7 @@ async function confirmAndFulfillOrder(
 
           const address = wh?.address || panelSrv?.address || `${defaults.node}:${defaults.port}`;
           const nodeName = wh?.nodeName || panelSrv?.nodeName || defaults.node;
-          const panelUrl = wh?.panelUrl || panelResult?.panelUrl || defaults.panelUrl;
+          const panelUrl = wh?.panelUrl || panelResult?.panelUrl || defaultPanelUrl;
           const panelUsername =
             wh?.panelUsername ||
             panelResult?.panelUsername ||
@@ -3386,6 +3977,11 @@ app.post('/api/orders', sameOrigin, limitPublicOrders, async (req, res) => {
     return;
   }
   const validatedItems = resolvedItems.items;
+  const hasFreePlanInCart = validatedItems.some((item) => item.id === 'bot-free');
+  if (hasFreePlanInCart) {
+    res.status(400).json({ error: 'Free 1 GB Bot servers must be created on the Free Hosting page after Discord authentication and feedback.' });
+    return;
+  }
   const hasDiscordOnlyPlan = validatedItems.some(
     (item) => item.service !== 'Add-on' && !item.service.toLowerCase().includes('bot')
   );
@@ -4082,6 +4678,1501 @@ app.put('/api/admin/servers/:id/credentials', sameOrigin, requireAdmin, (req, re
   res.json({ ok: true });
 });
 
+// --- Discord OAuth2 (Free Bot Hosting + Auto Guild Join + Feedback Sync) ---
+const DISCORD_OAUTH_AUTHORIZE_URL = 'https://discord.com/api/oauth2/authorize';
+const DISCORD_OAUTH_TOKEN_URL = 'https://discord.com/api/oauth2/token';
+const DISCORD_STATE_COOKIE_NAME = 'oauth_state_nonce';
+const DISCORD_SESSION_COOKIE_NAME = 'oauth_session';
+const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+const OAUTH_MAX_PENDING_STATES = 1000;
+const OAUTH_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const OAUTH_MAX_SESSIONS = 5000;
+
+interface DiscordUserProfile {
+  id: string;
+  username: string;
+  globalName: string;
+  avatarUrl: string;
+  email: string;
+  verified: boolean;
+}
+
+interface DiscordOAuthSessionEntry {
+  accessToken: string;
+  discordUser: DiscordUserProfile;
+  joinedGuild: boolean;
+  joinError: string;
+  guildId: string;
+  expiresAt: number;
+}
+
+interface OAuthPendingStateEntry {
+  nonceHash: string;
+  expiresAt: number;
+}
+
+const oauthGlobalStore = globalThis as typeof globalThis & {
+  __purrlixDiscordPendingStates?: Map<string, OAuthPendingStateEntry>;
+  __purrlixDiscordSessions?: Map<string, DiscordOAuthSessionEntry>;
+  __purrlixCachedGuildId?: { code: string; guildId: string; fetchedAt: number };
+  __purrlixLastFeedbackSyncAt?: number;
+};
+
+const discordPendingStates = (oauthGlobalStore.__purrlixDiscordPendingStates ??= new Map());
+const discordOAuthSessions = (oauthGlobalStore.__purrlixDiscordSessions ??= new Map());
+const activeFreeBotClaims = new Set<string>();
+
+function getOAuthAppUrl(req?: Request): string {
+  const configured = (process.env['APP_URL'] || process.env['APP_BASE_URL'] || '').trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  if (req) {
+    const host = (req.get('x-forwarded-host') || req.get('host') || 'localhost:3000').split(',')[0].trim();
+    const proto = isHttpsRequest(req) ? 'https' : 'http';
+    return `${proto}://${host}`;
+  }
+  return 'http://localhost:3000';
+}
+
+function getDiscordRedirectUri(req?: Request): string {
+  return `${getOAuthAppUrl(req)}/auth/callback`;
+}
+
+function isAllowedDiscordOAuthOrigin(req: Request): boolean {
+  const originHeader = req.get('origin');
+  if (!originHeader) return false;
+  try {
+    const parsedUrl = new URL(originHeader);
+    const parsedOrigin = parsedUrl.origin;
+    const expectedHost = (req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
+    if (expectedHost && parsedUrl.host === expectedHost) return true;
+
+    const configuredUrl = (process.env['APP_URL'] || process.env['APP_BASE_URL'] || '').trim();
+    if (configuredUrl && parsedOrigin === new URL(configuredUrl).origin) return true;
+
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function oauthSha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+function createDiscordOAuthState(): { state: string; nonce: string } {
+  const now = Date.now();
+  for (const [k, entry] of discordPendingStates.entries()) {
+    if (entry.expiresAt <= now) discordPendingStates.delete(k);
+  }
+  while (discordPendingStates.size >= OAUTH_MAX_PENDING_STATES) {
+    const oldest = discordPendingStates.keys().next().value;
+    if (!oldest) break;
+    discordPendingStates.delete(oldest);
+  }
+  const state = crypto.randomBytes(32).toString('hex');
+  const nonce = crypto.randomBytes(32).toString('hex');
+  discordPendingStates.set(state, { nonceHash: oauthSha256Hex(nonce), expiresAt: now + OAUTH_STATE_TTL_MS });
+  return { state, nonce };
+}
+
+function consumeDiscordOAuthState(incomingState: string | undefined, cookieNonce: string | undefined): boolean {
+  if (!incomingState || !cookieNonce) return false;
+  const entry = discordPendingStates.get(incomingState);
+  if (!entry) return false;
+  discordPendingStates.delete(incomingState);
+  if (entry.expiresAt <= Date.now()) return false;
+  const expectedBuf = Buffer.from(entry.nonceHash, 'utf8');
+  const actualBuf = Buffer.from(oauthSha256Hex(cookieNonce), 'utf8');
+  return expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf);
+}
+
+function saveDiscordOAuthSession(sessionId: string, entry: Omit<DiscordOAuthSessionEntry, 'expiresAt'>): void {
+  const now = Date.now();
+  for (const [k, v] of discordOAuthSessions.entries()) {
+    if (v.expiresAt <= now) discordOAuthSessions.delete(k);
+  }
+  while (discordOAuthSessions.size >= OAUTH_MAX_SESSIONS) {
+    const oldest = discordOAuthSessions.keys().next().value;
+    if (!oldest) break;
+    discordOAuthSessions.delete(oldest);
+  }
+  discordOAuthSessions.set(sessionId, { ...entry, expiresAt: now + OAUTH_SESSION_TTL_MS });
+}
+
+function getDiscordOAuthSession(sessionId: string | undefined): DiscordOAuthSessionEntry | null {
+  if (!sessionId) return null;
+  const entry = discordOAuthSessions.get(sessionId);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    discordOAuthSessions.delete(sessionId);
+    return null;
+  }
+  return entry;
+}
+
+function getFreeInviteCode(): string {
+  const raw = (process.env['DISCORD_FREE_INVITE_CODE'] || 'AgUQrhjzvr').trim();
+  const match = raw.match(/([A-Za-z0-9-]+)$/);
+  return match ? match[1] : 'AgUQrhjzvr';
+}
+
+function getFreeInviteUrl(): string {
+  return `https://discord.gg/${getFreeInviteCode()}`;
+}
+
+async function resolvePurrlixGuildId(): Promise<string> {
+  const envGuildId = (process.env['DISCORD_GUILD_ID'] || '').trim();
+  if (envGuildId) return envGuildId;
+
+  const inviteCode = getFreeInviteCode();
+  const cached = oauthGlobalStore.__purrlixCachedGuildId;
+  if (cached && cached.code === inviteCode && Date.now() - cached.fetchedAt < 10 * 60 * 1000 && cached.guildId) {
+    return cached.guildId;
+  }
+
+  try {
+    const resp = await fetch(`https://discord.com/api/v10/invites/${encodeURIComponent(inviteCode)}`, {
+      signal: AbortSignal.timeout(6000),
+    });
+    if (resp.ok) {
+      const json = (await resp.json().catch(() => null)) as { guild?: { id?: string } } | null;
+      const guildId = (json?.guild?.id || '').trim();
+      if (guildId) {
+        oauthGlobalStore.__purrlixCachedGuildId = { code: inviteCode, guildId, fetchedAt: Date.now() };
+        return guildId;
+      }
+    }
+  } catch {
+    // Ignore transient invite lookup errors
+  }
+  return '';
+}
+
+async function joinPurrlixDiscordGuild(discordUserId: string, oauthAccessToken: string): Promise<{ joined: boolean; guildId: string; error: string }> {
+  const botToken = (process.env['DISCORD_BOT_TOKEN'] || '').trim();
+  const guildId = await resolvePurrlixGuildId();
+  if (!botToken) {
+    return { joined: false, guildId, error: 'DISCORD_BOT_TOKEN is not configured yet on the server.' };
+  }
+  if (!guildId) {
+    return { joined: false, guildId: '', error: `Could not resolve Discord server ID for invite ${getFreeInviteUrl()}.` };
+  }
+  try {
+    const resp = await fetch(
+      `https://discord.com/api/v10/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(discordUserId)}`,
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bot ${botToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ access_token: oauthAccessToken }),
+        signal: AbortSignal.timeout(7000),
+      },
+    );
+    if (resp.status === 201 || resp.status === 204 || resp.ok) {
+      return { joined: true, guildId, error: '' };
+    }
+    const errBody = await resp.text().catch(() => '');
+    return { joined: false, guildId, error: `Discord guild join returned HTTP ${resp.status}: ${errBody.slice(0, 140)}` };
+  } catch (err) {
+    return { joined: false, guildId, error: err instanceof Error ? err.message : 'Failed to join Discord server.' };
+  }
+}
+
+function buildDiscordAvatarUrl(id: string, avatarHash?: string | null): string {
+  if (avatarHash) {
+    const ext = avatarHash.startsWith('a_') ? 'gif' : 'png';
+    return `https://cdn.discordapp.com/avatars/${encodeURIComponent(id)}/${encodeURIComponent(avatarHash)}.${ext}?size=128`;
+  }
+  return '';
+}
+
+function renderDiscordOAuthCallbackHtml(success: boolean, errorMessage?: string): string {
+  const payload = success
+    ? { type: 'OAUTH_AUTH_SUCCESS' }
+    : { type: 'OAUTH_AUTH_ERROR', error: errorMessage || 'Authentication failed' };
+  const safeJson = JSON.stringify(payload).replace(/</g, '\\u003c');
+  const statusText = success
+    ? 'Discord connected and Purrlix Discord joined. This window will close automatically.'
+    : 'Discord authentication failed. You can close this window and try again.';
+
+  return `<!doctype html>
+<html>
+  <head><meta charset="utf-8" /><title>Purrlix Discord OAuth</title></head>
+  <body style="background:#0c0814;color:#f4effa;font-family:Inter,sans-serif;padding:24px;text-align:center">
+    <script>
+      (function () {
+        var msg = ${safeJson};
+        if (window.opener) {
+          window.opener.postMessage(msg, window.location.origin);
+          window.close();
+        } else {
+          window.location.href = '/#free';
+        }
+      })();
+    </script>
+    <p>${statusText}</p>
+  </body>
+</html>`;
+}
+
+function serializeFeedbackRow(row: {
+  id: number;
+  discord_id: string;
+  discord_username: string;
+  discord_avatar: string;
+  author_name: string;
+  rating: number;
+  message: string;
+  service: string;
+  runtime: string;
+  source: string;
+  created_at: string;
+}) {
+  return {
+    id: row.id,
+    discordId: row.discord_id,
+    discordUsername: row.discord_username,
+    discordAvatar: row.discord_avatar,
+    authorName: row.discord_username || row.author_name || 'Purrlix Member',
+    rating: Math.max(1, Math.min(5, Number(row.rating) || 5)),
+    message: row.message,
+    service: row.service || 'Free Bot Hosting',
+    runtime: row.runtime || '',
+    source: row.source || 'site',
+    createdAt: row.created_at,
+  };
+}
+
+function parseRatingFromDiscordMessage(content: string): number {
+  const numMatch = content.match(/\b([1-5])\s*\/\s*5\b/);
+  if (numMatch) return Number(numMatch[1]);
+  const starsCount = (content.match(/[★⭐]/g) || []).length;
+  if (starsCount >= 1 && starsCount <= 5) return starsCount;
+  return 5;
+}
+
+function getPurrlixFeedbackSiteUrl(): string {
+  const configured = (process.env['PURRLIX_FEEDBACK_SITE_URL'] || 'https://purrlix.ai.studio').trim().replace(/\/+$/, '');
+  return configured || 'https://purrlix.ai.studio';
+}
+
+async function syncPurrlixAiFeedbacks(force = false): Promise<void> {
+  const siteUrl = getPurrlixFeedbackSiteUrl();
+  if (!siteUrl) return;
+  const now = Date.now();
+  const lastExtSync = (oauthGlobalStore as { __purrlixLastExternalFeedbackSyncAt?: number }).__purrlixLastExternalFeedbackSyncAt || 0;
+  if (!force && now - lastExtSync < 20_000) return;
+  (oauthGlobalStore as { __purrlixLastExternalFeedbackSyncAt?: number }).__purrlixLastExternalFeedbackSyncAt = now;
+
+  try {
+    const resp = await fetch(`${siteUrl}/api/reviews`, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!resp.ok) return;
+    const reviews = (await resp.json().catch(() => [])) as Array<{
+      id?: string;
+      discordId?: string;
+      discordUsername?: string;
+      displayName?: string;
+      avatarUrl?: string;
+      service?: string;
+      rating?: number;
+      quote?: string;
+      authType?: string;
+      createdAt?: string;
+    }>;
+    if (!Array.isArray(reviews)) return;
+
+    const insertStmt = db.prepare(`
+      INSERT OR IGNORE INTO feedbacks (
+        discord_id, discord_username, discord_avatar, author_name, user_id,
+        rating, message, service, runtime, source, discord_message_id, created_at
+      ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, '', 'purrlix.ai.studio', ?, ?)
+    `);
+
+    for (const rev of reviews) {
+      if (!rev?.id) continue;
+      const quote = String(rev.quote || '').trim();
+      if (quote.length < 4) continue;
+      const discordId = String(rev.discordId || '').trim();
+      const rawUser = String(rev.discordUsername || '').trim();
+      const displayName = String(rev.displayName || rawUser || 'Purrlix Member').trim().slice(0, 80);
+      const discordTag = rawUser ? (displayName && displayName !== rawUser ? `${displayName} (@${rawUser})` : rawUser).slice(0, 80) : '';
+      let avatar = String(rev.avatarUrl || '').trim();
+      if (avatar.startsWith('/')) avatar = `${siteUrl}${avatar}`;
+      const rating = Math.max(1, Math.min(5, Math.round(Number(rev.rating) || 5)));
+      const service = String(rev.service || 'Purrlix Hosting').trim().slice(0, 50);
+      const createdAt = rev.createdAt && !Number.isNaN(new Date(rev.createdAt).getTime())
+        ? new Date(rev.createdAt).toISOString()
+        : new Date().toISOString();
+
+      insertStmt.run(
+        discordId,
+        discordTag,
+        avatar,
+        displayName,
+        rating,
+        quote.slice(0, 600),
+        service,
+        `purrlix_ai:${rev.id}`,
+        createdAt,
+      );
+    }
+  } catch (err) {
+    console.warn('purrlix.ai.studio feedback sync failed:', err instanceof Error ? err.message : String(err));
+  }
+}
+
+async function postFeedbackToPurrlixAiSite(params: {
+  discordId?: string;
+  discordUsername?: string;
+  authorName: string;
+  email?: string;
+  rating: number;
+  message: string;
+  service: string;
+  runtime?: string;
+}): Promise<void> {
+  const siteUrl = getPurrlixFeedbackSiteUrl();
+  if (!siteUrl) return;
+  try {
+    const quoteText = (params.runtime ? `[${params.runtime}] ${params.message}` : params.message).trim().slice(0, 500);
+    const serviceLabel = params.service.toLowerCase().includes('bot') ? 'Bot Hosting' : params.service.slice(0, 40);
+    const hasDiscord = Boolean((params.discordId || '').trim() || (params.discordUsername || '').trim());
+    const payload = hasDiscord
+      ? {
+          authMode: 'discord',
+          discordUsername: (params.discordId || params.discordUsername || '').trim(),
+          city: 'America',
+          service: serviceLabel,
+          rating: Math.max(1, Math.min(5, Math.round(params.rating))),
+          quote: quoteText,
+        }
+      : params.email
+        ? {
+            authMode: 'gmail',
+            displayName: params.authorName.slice(0, 60),
+            email: params.email.trim().toLowerCase(),
+            city: 'India',
+            service: serviceLabel,
+            rating: Math.max(1, Math.min(5, Math.round(params.rating))),
+            quote: quoteText,
+          }
+        : null;
+    if (!payload) return;
+
+    const resp = await fetch(`${siteUrl}/api/reviews`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      console.warn('purrlix.ai.studio review push failed:', resp.status, errText.slice(0, 160));
+    }
+  } catch (err) {
+    console.warn('purrlix.ai.studio review push error:', err instanceof Error ? err.message : String(err));
+  }
+}
+
+async function syncDiscordFeedbackChannel(force = false): Promise<void> {
+  await syncPurrlixAiFeedbacks(force);
+  const botToken = (process.env['DISCORD_BOT_TOKEN'] || '').trim();
+  const channelId = (process.env['DISCORD_FEEDBACK_CHANNEL_ID'] || '').trim();
+  if (!botToken || !channelId) return;
+
+  const now = Date.now();
+  const lastSync = oauthGlobalStore.__purrlixLastFeedbackSyncAt || 0;
+  if (!force && now - lastSync < 20_000) return;
+  oauthGlobalStore.__purrlixLastFeedbackSyncAt = now;
+
+  try {
+    const resp = await fetch(`https://discord.com/api/v10/channels/${encodeURIComponent(channelId)}/messages?limit=50`, {
+      headers: { Authorization: `Bot ${botToken}` },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!resp.ok) return;
+    const msgs = (await resp.json().catch(() => [])) as Array<{
+      id?: string;
+      content?: string;
+      timestamp?: string;
+      author?: { id?: string; username?: string; global_name?: string | null; avatar?: string | null; bot?: boolean };
+    }>;
+    if (!Array.isArray(msgs)) return;
+
+    const insertStmt = db.prepare(`
+      INSERT OR IGNORE INTO feedbacks (
+        discord_id, discord_username, discord_avatar, author_name, user_id,
+        rating, message, service, runtime, source, discord_message_id, created_at
+      ) VALUES (?, ?, ?, ?, NULL, ?, ?, 'Free Bot Hosting', '', 'discord', ?, ?)
+    `);
+    for (const msg of msgs) {
+      if (!msg?.id || msg.author?.bot || !msg.author?.id) continue;
+      const cleanContent = String(msg.content || '').trim();
+      if (cleanContent.length < 8) continue;
+      const discordUsername = (msg.author.global_name || msg.author.username || 'Discord Member').slice(0, 80);
+      const avatarUrl = buildDiscordAvatarUrl(msg.author.id, msg.author.avatar);
+      const rating = parseRatingFromDiscordMessage(cleanContent);
+      const createdAt = msg.timestamp && !Number.isNaN(new Date(msg.timestamp).getTime())
+        ? new Date(msg.timestamp).toISOString()
+        : new Date().toISOString();
+      insertStmt.run(
+        msg.author.id,
+        discordUsername,
+        avatarUrl,
+        discordUsername,
+        rating,
+        cleanContent.slice(0, 600),
+        msg.id,
+        createdAt,
+      );
+    }
+  } catch (err) {
+    console.warn('Discord feedback channel sync failed:', err instanceof Error ? err.message : String(err));
+  }
+}
+
+async function postFeedbackToDiscordChannel(feedbackId: number, authorName: string, discordId: string, rating: number, message: string, service: string) {
+  const botToken = (process.env['DISCORD_BOT_TOKEN'] || '').trim();
+  const channelId = (process.env['DISCORD_FEEDBACK_CHANNEL_ID'] || '').trim();
+  if (!botToken || !channelId) return;
+  try {
+    const stars = '★'.repeat(Math.max(1, Math.min(5, rating))) + '☆'.repeat(Math.max(0, 5 - rating));
+    const resp = await fetch(`https://discord.com/api/v10/channels/${encodeURIComponent(channelId)}/messages`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bot ${botToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        embeds: [
+          {
+            title: `Purrlix Community Feedback · ${stars} (${rating}/5)`,
+            description: message.slice(0, 1000),
+            color: 0xaf25ff,
+            fields: [
+              { name: 'Member', value: discordId ? `${authorName} (<@${discordId}>)` : authorName, inline: true },
+              { name: 'Service', value: service, inline: true },
+            ],
+            timestamp: new Date().toISOString(),
+            footer: { text: 'Submitted via Purrlix #feedback' },
+          },
+        ],
+      }),
+      signal: AbortSignal.timeout(6000),
+    });
+    if (resp.ok) {
+      const posted = (await resp.json().catch(() => null)) as { id?: string } | null;
+      if (posted?.id) {
+        db.prepare('UPDATE feedbacks SET discord_message_id = ? WHERE id = ?').run(posted.id, feedbackId);
+      }
+    }
+  } catch {
+    // Non-fatal if Discord relay fails
+  }
+}
+
+setInterval(() => {
+  void syncDiscordFeedbackChannel(false);
+}, 60_000);
+
+function getDiscordOAuthCookieOptions(req: Request, pathScope: string, maxAge?: number) {
+  const secure = isHttpsRequest(req) || Boolean((process.env['APP_URL'] || '').startsWith('https://'));
+  return {
+    httpOnly: true,
+    secure,
+    sameSite: (secure ? 'none' : 'lax') as 'none' | 'lax',
+    path: pathScope,
+    ...(typeof maxAge === 'number' ? { maxAge } : {}),
+  };
+}
+
+app.get('/api/auth/url', (req, res) => {
+  const clientId = (process.env['DISCORD_CLIENT_ID'] || '').trim();
+  const clientSecret = (process.env['DISCORD_CLIENT_SECRET'] || '').trim();
+  if (!clientId || !clientSecret) {
+    res.status(500).json({ error: 'DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET must be set in Settings > Secrets (or .env).' });
+    return;
+  }
+
+  const { state, nonce } = createDiscordOAuthState();
+  res.cookie(DISCORD_STATE_COOKIE_NAME, nonce, getDiscordOAuthCookieOptions(req, '/auth/callback', 10 * 60 * 1000));
+
+  const params = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: getDiscordRedirectUri(req),
+    response_type: 'code',
+    scope: 'identify email guilds.join',
+    state,
+  });
+  res.json({ url: `${DISCORD_OAUTH_AUTHORIZE_URL}?${params.toString()}` });
+});
+
+app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
+  const errorParam = typeof req.query['error'] === 'string' ? req.query['error'] : undefined;
+  const code = typeof req.query['code'] === 'string' ? req.query['code'] : undefined;
+  const state = typeof req.query['state'] === 'string' ? req.query['state'] : undefined;
+  const stateNonce = req.cookies?.[DISCORD_STATE_COOKIE_NAME] as string | undefined;
+
+  res.clearCookie(DISCORD_STATE_COOKIE_NAME, getDiscordOAuthCookieOptions(req, '/auth/callback'));
+
+  if (errorParam || !code || !consumeDiscordOAuthState(state, stateNonce)) {
+    res.status(400).type('html').send(renderDiscordOAuthCallbackHtml(false, errorParam || 'Invalid or expired Discord OAuth state'));
+    return;
+  }
+
+  try {
+    const clientId = (process.env['DISCORD_CLIENT_ID'] || '').trim();
+    const clientSecret = (process.env['DISCORD_CLIENT_SECRET'] || '').trim();
+    const tokenResp = await fetch(DISCORD_OAUTH_TOKEN_URL, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        client_id: clientId,
+        client_secret: clientSecret,
+        code,
+        redirect_uri: getDiscordRedirectUri(req),
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+
+    const tokenData = (await tokenResp.json().catch(() => null)) as { access_token?: string; error?: string; error_description?: string } | null;
+    if (!tokenResp.ok || !tokenData?.access_token) {
+      throw new Error(tokenData?.error_description || tokenData?.error || 'Discord token exchange failed');
+    }
+
+    const meResp = await fetch('https://discord.com/api/v10/users/@me', {
+      headers: { Authorization: `Bearer ${tokenData.access_token}` },
+      signal: AbortSignal.timeout(7000),
+    });
+    const meJson = (await meResp.json().catch(() => null)) as {
+      id?: string;
+      username?: string;
+      global_name?: string | null;
+      avatar?: string | null;
+      email?: string | null;
+      verified?: boolean;
+    } | null;
+
+    if (!meResp.ok || !meJson?.id) {
+      throw new Error('Could not load your Discord account profile.');
+    }
+
+    const discordUser: DiscordUserProfile = {
+      id: meJson.id,
+      username: meJson.username || `discord_${meJson.id}`,
+      globalName: meJson.global_name || meJson.username || 'Discord Member',
+      avatarUrl: buildDiscordAvatarUrl(meJson.id, meJson.avatar),
+      email: (meJson.email || '').trim().toLowerCase(),
+      verified: Boolean(meJson.verified),
+    };
+
+    const joinRes = await joinPurrlixDiscordGuild(discordUser.id, tokenData.access_token);
+    const sessionId = crypto.randomBytes(32).toString('hex');
+    saveDiscordOAuthSession(sessionId, {
+      accessToken: tokenData.access_token,
+      discordUser,
+      joinedGuild: joinRes.joined,
+      joinError: joinRes.error,
+      guildId: joinRes.guildId,
+    });
+
+    res.cookie(DISCORD_SESSION_COOKIE_NAME, sessionId, getDiscordOAuthCookieOptions(req, '/', OAUTH_SESSION_TTL_MS));
+    res.type('html').send(renderDiscordOAuthCallbackHtml(true));
+  } catch (err) {
+    console.error('Discord OAuth callback error:', err);
+    res.status(500).type('html').send(renderDiscordOAuthCallbackHtml(false, err instanceof Error ? err.message : 'Discord login failed'));
+  }
+});
+
+async function isDiscordUserBlacklisted(discordUserId: string): Promise<boolean> {
+  const claim = db.prepare('SELECT is_blacklisted FROM free_bot_claims WHERE discord_id = ?').get(discordUserId) as
+    | { is_blacklisted: number }
+    | undefined;
+  if (claim?.is_blacklisted) return true;
+
+  const blacklistRoleId = (process.env['DISCORD_BLACKLIST_ROLE_ID'] || '').trim();
+  const botToken = (process.env['DISCORD_BOT_TOKEN'] || '').trim();
+  if (!blacklistRoleId || !botToken) return false;
+  const guildId = await resolvePurrlixGuildId();
+  if (!guildId) return false;
+  try {
+    const resp = await fetch(`https://discord.com/api/v10/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(discordUserId)}`, {
+      headers: { Authorization: `Bot ${botToken}` },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!resp.ok) return false;
+    const member = (await resp.json().catch(() => null)) as { roles?: string[] } | null;
+    return Array.isArray(member?.roles) && member.roles.includes(blacklistRoleId);
+  } catch {
+    return false;
+  }
+}
+
+async function assignDiscordBlacklistRole(discordUserId: string): Promise<boolean> {
+  const blacklistRoleId = (process.env['DISCORD_BLACKLIST_ROLE_ID'] || '').trim();
+  const botToken = (process.env['DISCORD_BOT_TOKEN'] || '').trim();
+  if (!blacklistRoleId || !botToken) return false;
+  const guildId = await resolvePurrlixGuildId();
+  if (!guildId) return false;
+  try {
+    const resp = await fetch(
+      `https://discord.com/api/v10/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(discordUserId)}/roles/${encodeURIComponent(blacklistRoleId)}`,
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bot ${botToken}`,
+          'X-Audit-Log-Reason': 'Violated Purrlix Bot Hosting Rules',
+        },
+        signal: AbortSignal.timeout(6000),
+      },
+    );
+    return resp.ok || resp.status === 204;
+  } catch {
+    return false;
+  }
+}
+
+async function applyBlacklistAndDeleteServers(
+  discordId: string,
+  options: {
+    email?: string;
+    discordUsername?: string;
+    discordAvatar?: string;
+    reason?: string;
+    assignRole?: boolean;
+  } = {},
+): Promise<{ deletedCount: number; roleAssigned: boolean }> {
+  const reason = (options.reason || 'Violated Bot Hosting Rules (Blacklisted)').trim().slice(0, 200);
+  const deletedCount = await deleteAllFreePanelServersForUser(discordId, options.email);
+  const roleAssigned = options.assignRole ? await assignDiscordBlacklistRole(discordId) : false;
+
+  const existing = db.prepare('SELECT id, order_id, server_id FROM free_bot_claims WHERE discord_id = ?').get(discordId) as
+    | { id: number; order_id: number | null; server_id: number | null }
+    | undefined;
+
+  const nowIso = new Date().toISOString();
+  if (existing) {
+    db.prepare(`
+      UPDATE free_bot_claims
+      SET is_blacklisted = 1, blacklist_reason = ?, claim_status = 'Blacklisted · Server Deleted'
+      WHERE id = ?
+    `).run(reason, existing.id);
+    if (existing.server_id) {
+      db.prepare("UPDATE client_servers SET status = 'Deleted (Rule Violation)', credentials_note = ? WHERE id = ?")
+        .run(`Server deleted (${reason}).`, existing.server_id);
+    }
+    if (existing.order_id) {
+      db.prepare("UPDATE client_servers SET status = 'Deleted (Rule Violation)', credentials_note = ? WHERE order_id = ?")
+        .run(`Server deleted (${reason}).`, existing.order_id);
+    }
+  } else {
+    db.prepare(`
+      INSERT OR IGNORE INTO free_bot_claims (
+        discord_id, discord_username, discord_avatar, email, user_id, order_id, server_id,
+        runtime, server_name, panel_username, joined_guild, feedback_id, panel_url, server_address, source,
+        is_blacklisted, blacklist_reason, claim_status, created_at
+      ) VALUES (?, ?, ?, ?, NULL, NULL, NULL, 'Node.js', 'Blacklisted Account', '', 1, NULL, ?, '', 'blacklist_enforcement', 1, ?, 'Blacklisted · Server Deleted', ?)
+    `).run(
+      discordId,
+      options.discordUsername || discordId,
+      options.discordAvatar || '',
+      options.email || `${discordId}@${getFreePanelConfig().emailDomain}`,
+      getFreePanelConfig().url ? `${getFreePanelConfig().url}/` : '',
+      reason,
+      nowIso,
+    );
+  }
+  return { deletedCount, roleAssigned };
+}
+
+async function enforceBlacklistOnDiscordMember(
+  discordId: string,
+  discordUser?: { email?: string; username?: string; globalName?: string; avatarUrl?: string },
+): Promise<{ blacklisted: boolean; reason: string }> {
+  const claimRow = db.prepare('SELECT is_blacklisted, blacklist_reason FROM free_bot_claims WHERE discord_id = ?').get(discordId) as
+    | { is_blacklisted: number; blacklist_reason: string }
+    | undefined;
+  const roleBlacklisted = await isDiscordUserBlacklisted(discordId);
+  if (!roleBlacklisted && !claimRow?.is_blacklisted) {
+    return { blacklisted: false, reason: '' };
+  }
+  const reason = claimRow?.blacklist_reason || 'Violated Bot Hosting Rules (Blacklisted)';
+  await applyBlacklistAndDeleteServers(discordId, {
+    email: discordUser?.email,
+    discordUsername: discordUser ? `${discordUser.globalName || discordUser.username} (@${discordUser.username})`.slice(0, 80) : discordId,
+    discordAvatar: discordUser?.avatarUrl || '',
+    reason,
+    assignRole: false,
+  });
+  return { blacklisted: true, reason };
+}
+
+async function syncBlacklistedGuildClaims(force = false): Promise<void> {
+  const blacklistRoleId = (process.env['DISCORD_BLACKLIST_ROLE_ID'] || '').trim();
+  const botToken = (process.env['DISCORD_BOT_TOKEN'] || '').trim();
+  if (!blacklistRoleId || !botToken) return;
+
+  const now = Date.now();
+  const store = oauthGlobalStore as { __purrlixLastBlacklistSweepAt?: number };
+  if (!force && store.__purrlixLastBlacklistSweepAt && now - store.__purrlixLastBlacklistSweepAt < 180_000) return;
+  store.__purrlixLastBlacklistSweepAt = now;
+
+  const guildId = await resolvePurrlixGuildId();
+  if (!guildId) return;
+
+  const rows = db
+    .prepare("SELECT discord_id, email, discord_username, discord_avatar FROM free_bot_claims WHERE is_blacklisted = 0 AND claim_status != 'Blacklisted · Server Deleted' LIMIT 150")
+    .all() as Array<{ discord_id: string; email: string; discord_username: string; discord_avatar: string }>;
+
+  for (const row of rows) {
+    try {
+      const resp = await fetch(`https://discord.com/api/v10/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(row.discord_id)}`, {
+        headers: { Authorization: `Bot ${botToken}` },
+        signal: AbortSignal.timeout(4000),
+      });
+      if (resp.status === 429) break;
+      if (!resp.ok) continue;
+      const member = (await resp.json().catch(() => null)) as { roles?: string[] } | null;
+      if (Array.isArray(member?.roles) && member.roles.includes(blacklistRoleId)) {
+        await applyBlacklistAndDeleteServers(row.discord_id, {
+          email: row.email,
+          discordUsername: row.discord_username,
+          discordAvatar: row.discord_avatar,
+          reason: 'Discord Blacklist Role · Violated Bot Hosting Rules',
+          assignRole: false,
+        });
+      }
+    } catch {
+      // Non-fatal check
+    }
+  }
+}
+
+app.get('/api/auth/status', async (req, res) => {
+  await Promise.all([syncDiscordFeedbackChannel(false), syncExistingFreePanelClaims(false)]);
+  const sid = req.cookies?.[DISCORD_SESSION_COOKIE_NAME] as string | undefined;
+  const session = getDiscordOAuthSession(sid);
+  const configured = Boolean((process.env['DISCORD_CLIENT_ID'] || '').trim() && (process.env['DISCORD_CLIENT_SECRET'] || '').trim());
+  const botConfigured = Boolean((process.env['DISCORD_BOT_TOKEN'] || '').trim());
+
+  if (!session) {
+    res.json({
+      connected: false,
+      configured,
+      botConfigured,
+      guildInviteUrl: getFreeInviteUrl(),
+    });
+    return;
+  }
+
+  const blacklistCheck = await enforceBlacklistOnDiscordMember(session.discordUser.id, session.discordUser);
+
+  let existingClaim = db
+    .prepare(`
+      SELECT c.*, o.order_no, cs.address, cs.node_name, cs.panel_url AS srv_panel_url, cs.panel_username AS server_panel_username, cs.status AS server_status
+      FROM free_bot_claims c
+      LEFT JOIN orders o ON o.id = c.order_id
+      LEFT JOIN client_servers cs ON cs.id = c.server_id
+      WHERE c.discord_id = ?
+    `)
+    .get(session.discordUser.id) as {
+    id: number;
+    discord_id: string;
+    discord_username: string;
+    email: string;
+    runtime: string;
+    server_name: string;
+    panel_username: string;
+    joined_guild: number;
+    panel_url: string;
+    server_address: string;
+    source: string;
+    is_blacklisted: number;
+    blacklist_reason: string;
+    claim_status: string;
+    created_at: string;
+    order_no: string | null;
+    address: string | null;
+    node_name: string | null;
+    srv_panel_url: string | null;
+    server_panel_username: string | null;
+    server_status: string | null;
+  } | undefined;
+
+  if (!existingClaim) {
+    const liveFreePanel = await lookupLiveFreePanelExistingServer(session.discordUser.id, session.discordUser.email);
+    if (liveFreePanel) {
+      const discordTag = `${session.discordUser.globalName} (@${session.discordUser.username})`.slice(0, 80);
+      db.prepare(`
+        INSERT OR IGNORE INTO free_bot_claims (
+          discord_id, discord_username, discord_avatar, email, user_id, order_id, server_id,
+          runtime, server_name, panel_username, joined_guild, feedback_id, panel_url, server_address, source,
+          is_blacklisted, blacklist_reason, claim_status, created_at
+        ) VALUES (?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, 1, NULL, ?, ?, 'discord_bot_panel', 0, '', ?, ?)
+      `).run(
+        session.discordUser.id,
+        discordTag,
+        session.discordUser.avatarUrl,
+        session.discordUser.email || `${session.discordUser.id}@${getFreePanelConfig().emailDomain}`,
+        liveFreePanel.runtime,
+        liveFreePanel.serverName,
+        liveFreePanel.panelUsername,
+        liveFreePanel.panelUrl,
+        liveFreePanel.serverAddress,
+        liveFreePanel.status,
+        liveFreePanel.createdAt,
+      );
+      existingClaim = db
+        .prepare(`
+          SELECT c.*, o.order_no, cs.address, cs.node_name, cs.panel_url AS srv_panel_url, cs.panel_username AS server_panel_username, cs.status AS server_status
+          FROM free_bot_claims c
+          LEFT JOIN orders o ON o.id = c.order_id
+          LEFT JOIN client_servers cs ON cs.id = c.server_id
+          WHERE c.discord_id = ?
+        `)
+        .get(session.discordUser.id) as typeof existingClaim;
+    }
+  }
+
+  const existingFeedback = db
+    .prepare('SELECT id, discord_id, discord_username, discord_avatar, author_name, rating, message, service, runtime, source, created_at FROM feedbacks WHERE discord_id = ? ORDER BY id DESC LIMIT 1')
+    .get(session.discordUser.id) as {
+    id: number; discord_id: string; discord_username: string; discord_avatar: string; author_name: string;
+    rating: number; message: string; service: string; runtime: string; source: string; created_at: string;
+  } | undefined;
+
+  const freeCfg = getFreePanelConfig();
+  const defaultFreePanelUrl = freeCfg.url ? `${freeCfg.url}/` : (process.env['PANEL_URL'] || 'https://panel.purrlix.online/');
+
+  res.json({
+    connected: true,
+    configured,
+    botConfigured,
+    guildInviteUrl: getFreeInviteUrl(),
+    discord: session.discordUser,
+    joinedGuild: session.joinedGuild,
+    joinError: session.joinError,
+    blacklisted: blacklistCheck.blacklisted || Boolean(existingClaim?.is_blacklisted),
+    blacklistReason: blacklistCheck.reason || existingClaim?.blacklist_reason || '',
+    existingClaim: existingClaim
+      ? {
+          id: existingClaim.id,
+          runtime: existingClaim.runtime,
+          serverName: existingClaim.server_name,
+          orderNo: existingClaim.order_no || (existingClaim.source === 'discord_bot_panel' ? 'Discord Bot Claim' : ''),
+          address: existingClaim.address || existingClaim.server_address || '',
+          nodeName: existingClaim.node_name || '',
+          panelUrl: existingClaim.srv_panel_url || existingClaim.panel_url || defaultFreePanelUrl,
+          panelUsername: existingClaim.server_panel_username || existingClaim.panel_username || '',
+          status: existingClaim.is_blacklisted
+            ? 'Blacklisted · Server Deleted'
+            : (existingClaim.server_status || existingClaim.claim_status || 'Active'),
+          isBlacklisted: Boolean(existingClaim.is_blacklisted),
+          blacklistReason: existingClaim.blacklist_reason || '',
+          createdAt: existingClaim.created_at,
+        }
+      : null,
+    existingFeedback: existingFeedback ? serializeFeedbackRow(existingFeedback) : null,
+  });
+});
+
+app.post('/api/discord/logout', (req, res) => {
+  if (!isAllowedDiscordOAuthOrigin(req)) {
+    res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+  const sid = req.cookies?.[DISCORD_SESSION_COOKIE_NAME] as string | undefined;
+  if (sid) discordOAuthSessions.delete(sid);
+  res.clearCookie(DISCORD_SESSION_COOKIE_NAME, getDiscordOAuthCookieOptions(req, '/'));
+  res.json({ ok: true });
+});
+
+app.get('/api/feedback', async (_req, res) => {
+  await syncDiscordFeedbackChannel(false);
+  const rows = db
+    .prepare('SELECT id, discord_id, discord_username, discord_avatar, author_name, rating, message, service, runtime, source, created_at FROM feedbacks ORDER BY id DESC LIMIT 80')
+    .all() as Array<{
+    id: number; discord_id: string; discord_username: string; discord_avatar: string; author_name: string;
+    rating: number; message: string; service: string; runtime: string; source: string; created_at: string;
+  }>;
+  const totalCount = rows.length;
+  const averageRating = totalCount
+    ? Number((rows.reduce((sum, r) => sum + Math.max(1, Math.min(5, Number(r.rating) || 5)), 0) / totalCount).toFixed(1))
+    : 5.0;
+  res.json({
+    feedbacks: rows.map(serializeFeedbackRow),
+    averageRating,
+    totalCount,
+    discordFeedbackChannelConfigured: Boolean((process.env['DISCORD_BOT_TOKEN'] || '').trim() && (process.env['DISCORD_FEEDBACK_CHANNEL_ID'] || '').trim()),
+  });
+});
+
+app.post('/api/feedback', sameOrigin, limitPublicOrders, async (req, res) => {
+  const sid = req.cookies?.[DISCORD_SESSION_COOKIE_NAME] as string | undefined;
+  const discordSession = getDiscordOAuthSession(sid);
+  const websiteUser = sessionUser(req);
+
+  if (sid && !isAllowedDiscordOAuthOrigin(req)) {
+    res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+
+  if (!discordSession && !websiteUser) {
+    res.status(401).json({ error: 'Connect Discord (or sign in) first to post verified feedback.' });
+    return;
+  }
+
+  const rating = Math.max(1, Math.min(5, Math.round(Number(req.body?.rating) || 0)));
+  const message = typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 600) : '';
+  const service = typeof req.body?.service === 'string' && req.body.service.trim()
+    ? req.body.service.trim().slice(0, 50)
+    : 'Free Bot Hosting';
+  const runtime = typeof req.body?.runtime === 'string' ? req.body.runtime.trim().slice(0, 20) : '';
+
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+    res.status(400).json({ error: 'Select a star rating between 1 and 5.' });
+    return;
+  }
+  if (message.length < 10) {
+    res.status(400).json({ error: 'Feedback message must be at least 10 characters.' });
+    return;
+  }
+
+  const discordId = discordSession?.discordUser.id || '';
+  const discordUsername = discordSession ? `${discordSession.discordUser.globalName} (@${discordSession.discordUser.username})`.slice(0, 80) : '';
+  const discordAvatar = discordSession?.discordUser.avatarUrl || '';
+  const authorName = discordSession?.discordUser.globalName || websiteUser?.name || websiteUser?.email.split('@')[0] || 'Purrlix Member';
+  const createdAt = new Date().toISOString();
+
+  const insertRes = db
+    .prepare(`
+      INSERT INTO feedbacks (
+        discord_id, discord_username, discord_avatar, author_name, user_id,
+        rating, message, service, runtime, source, discord_message_id, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'site', '', ?)
+    `)
+    .run(discordId, discordUsername, discordAvatar, authorName, websiteUser?.id ?? null, rating, message, service, runtime, createdAt);
+
+  const feedbackId = Number(insertRes.lastInsertRowid);
+  const createdRow = db
+    .prepare('SELECT id, discord_id, discord_username, discord_avatar, author_name, rating, message, service, runtime, source, created_at FROM feedbacks WHERE id = ?')
+    .get(feedbackId) as {
+    id: number; discord_id: string; discord_username: string; discord_avatar: string; author_name: string;
+    rating: number; message: string; service: string; runtime: string; source: string; created_at: string;
+  };
+
+  void postFeedbackToDiscordChannel(feedbackId, discordUsername || authorName, discordId, rating, message, service);
+  void postFeedbackToPurrlixAiSite({
+    discordId,
+    discordUsername: discordSession?.discordUser.username,
+    authorName,
+    email: discordSession?.discordUser.email || websiteUser?.email,
+    rating,
+    message,
+    service,
+    runtime,
+  });
+  res.status(201).json({ ok: true, feedback: serializeFeedbackRow(createdRow) });
+});
+
+app.post('/api/free-hosting/create', sameOrigin, limitPublicOrders, async (req, res) => {
+  if (!isAllowedDiscordOAuthOrigin(req)) {
+    res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+  const sid = req.cookies?.[DISCORD_SESSION_COOKIE_NAME] as string | undefined;
+  const discordSession = getDiscordOAuthSession(sid);
+  if (!discordSession) {
+    res.status(401).json({ error: 'Connect and authorize with Discord first to create your free bot server.' });
+    return;
+  }
+
+  const discordUser = discordSession.discordUser;
+  if (activeFreeBotClaims.has(discordUser.id)) {
+    res.status(409).json({ error: 'Your free server creation is already in progress.' });
+    return;
+  }
+  activeFreeBotClaims.add(discordUser.id);
+
+  try {
+    await syncExistingFreePanelClaims(false);
+    const blacklistCheck = await enforceBlacklistOnDiscordMember(discordUser.id, discordUser);
+    if (blacklistCheck.blacklisted) {
+      res.status(403).json({
+        error: 'This Discord account is blacklisted for breaking Purrlix Bot Hosting Rules. Any existing server has been deleted and you cannot create a free server again.',
+      });
+      return;
+    }
+
+    if (req.body?.rulesAccepted !== true) {
+      res.status(400).json({ error: 'You must read and agree to the Bot Hosting Rules and Discord Terms of Service before creating a server.' });
+      return;
+    }
+
+    const existingClaim = db.prepare('SELECT id, runtime, server_name, is_blacklisted, claim_status, created_at FROM free_bot_claims WHERE discord_id = ?').get(discordUser.id) as
+      | { id: number; runtime: string; server_name: string; is_blacklisted: number; claim_status: string; created_at: string }
+      | undefined;
+    if (existingClaim) {
+      res.status(409).json({
+        error: existingClaim.is_blacklisted
+          ? 'This Discord account is blacklisted for breaking Bot Hosting Rules and cannot create a free server again.'
+          : `This Discord account (@${discordUser.username}) has already claimed a free server (${existingClaim.server_name} · ${existingClaim.runtime}). Only 1 free server per Discord account is allowed — even if an earlier bot server was deleted.`,
+        existingClaim,
+      });
+      return;
+    }
+
+    const rawRuntime = typeof req.body?.runtime === 'string' ? req.body.runtime.trim() : '';
+    if (rawRuntime !== 'Node.js' && rawRuntime !== 'Python') {
+      res.status(400).json({ error: 'Free Bot Hosting supports only Node.js or Python.' });
+      return;
+    }
+    const runtime: BotRuntime = rawRuntime;
+
+    const rawServerName = typeof req.body?.serverName === 'string' ? req.body.serverName.trim().slice(0, 40) : '';
+    const serverName = rawServerName.length >= 3 ? rawServerName : `${discordUser.username.slice(0, 20)} Free Bot`;
+
+    const rawPanelUsername = typeof req.body?.panelUsername === 'string' ? req.body.panelUsername.trim().toLowerCase() : '';
+    const rawPanelPassword = typeof req.body?.panelPassword === 'string' ? req.body.panelPassword : '';
+    if (rawPanelUsername && !/^[a-z0-9._-]{3,32}$/.test(rawPanelUsername)) {
+      res.status(400).json({ error: 'Panel ID (username) must be 3–32 characters using letters, numbers, dots, dashes, or underscores.' });
+      return;
+    }
+    if (rawPanelPassword && (rawPanelPassword.length < 8 || rawPanelPassword.length > 72)) {
+      res.status(400).json({ error: 'Panel password must be 8–72 characters long.' });
+      return;
+    }
+
+    const websiteUser = sessionUser(req);
+    const bodyEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase().slice(0, 254) : '';
+    const customerEmail = discordUser.email || websiteUser?.email || bodyEmail;
+    if (!customerEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail)) {
+      res.status(400).json({ error: 'A valid email address is required (from Discord or entered below) to create your control panel login.' });
+      return;
+    }
+
+    const liveFreePanel = await lookupLiveFreePanelExistingServer(discordUser.id, customerEmail);
+    if (liveFreePanel) {
+      const discordTag = `${discordUser.globalName} (@${discordUser.username})`.slice(0, 80);
+      db.prepare(`
+        INSERT OR IGNORE INTO free_bot_claims (
+          discord_id, discord_username, discord_avatar, email, user_id, order_id, server_id,
+          runtime, server_name, panel_username, joined_guild, feedback_id, panel_url, server_address, source,
+          is_blacklisted, blacklist_reason, claim_status, created_at
+        ) VALUES (?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, 1, NULL, ?, ?, 'discord_bot_panel', 0, '', ?, ?)
+      `).run(
+        discordUser.id,
+        discordTag,
+        discordUser.avatarUrl,
+        customerEmail,
+        liveFreePanel.runtime,
+        liveFreePanel.serverName,
+        liveFreePanel.panelUsername,
+        liveFreePanel.panelUrl,
+        liveFreePanel.serverAddress,
+        liveFreePanel.status,
+        liveFreePanel.createdAt,
+      );
+      res.status(409).json({
+        error: `A free server claim (${liveFreePanel.serverName} · ${liveFreePanel.runtime}) already exists for your Discord account on the Free Panel. Only 1 free server per person is allowed.`,
+        existingClaim: {
+          id: 0,
+          runtime: liveFreePanel.runtime,
+          serverName: liveFreePanel.serverName,
+          orderNo: 'Discord Bot Claim',
+          address: liveFreePanel.serverAddress,
+          nodeName: '',
+          panelUrl: liveFreePanel.panelUrl,
+          panelUsername: liveFreePanel.panelUsername,
+          status: liveFreePanel.status,
+          createdAt: liveFreePanel.createdAt,
+        },
+      });
+      return;
+    }
+
+    // Ensure user is added to Purrlix Discord server (https://discord.gg/AgUQrhjzvr)
+    let joinedGuild = discordSession.joinedGuild;
+    if (!joinedGuild) {
+      const joinAttempt = await joinPurrlixDiscordGuild(discordUser.id, discordSession.accessToken);
+      joinedGuild = joinAttempt.joined;
+      discordSession.joinedGuild = joinedGuild;
+      discordSession.joinError = joinAttempt.error;
+      if ((process.env['DISCORD_BOT_TOKEN'] || '').trim() && !joinedGuild) {
+        res.status(400).json({
+          error: `Could not auto-join you to ${getFreeInviteUrl()} (${joinAttempt.error || 'guilds.join failed'}). Reconnect Discord with "Join servers for you" permission.`,
+        });
+        return;
+      }
+    }
+
+    // Enforce mandatory feedback: either newly submitted or already present for this Discord ID (via #feedback or Discord sync)
+    await syncDiscordFeedbackChannel(false);
+    let existingFeedback = db
+      .prepare('SELECT id, discord_id, discord_username, discord_avatar, author_name, rating, message, service, runtime, source, created_at FROM feedbacks WHERE discord_id = ? ORDER BY id DESC LIMIT 1')
+      .get(discordUser.id) as {
+      id: number; discord_id: string; discord_username: string; discord_avatar: string; author_name: string;
+      rating: number; message: string; service: string; runtime: string; source: string; created_at: string;
+    } | undefined;
+
+    const feedbackRatingRaw = Number(req.body?.feedbackRating || 0);
+    const feedbackMessageRaw = typeof req.body?.feedbackMessage === 'string' ? req.body.feedbackMessage.trim().slice(0, 600) : '';
+
+    if (!existingFeedback && (!Number.isInteger(feedbackRatingRaw) || feedbackRatingRaw < 1 || feedbackRatingRaw > 5 || feedbackMessageRaw.length < 10)) {
+      res.status(400).json({
+        error: 'Mandatory feedback required: write at least 10 characters and choose a star rating (or submit on #feedback / Discord first).',
+      });
+      return;
+    }
+
+    const freeItem: OrderLineItem = {
+      id: 'bot-free',
+      service: 'Bot Hosting · Free',
+      title: 'Free 1 GB Bot',
+      customName: serverName,
+      location: 'America',
+      runtime,
+      priceInr: 0,
+      ram: '1 GB',
+      cpu: '100%',
+      storage: '5 GB SSD',
+      quantity: 1,
+    };
+
+    const orderNo = `PX-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+    const invoiceNo = `INV-PX-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+    const createdAt = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+    const encryptedPanelPassword = rawPanelPassword ? encryptPanelSecret(rawPanelPassword) : '';
+    const publicBaseUrl = resolvePublicBaseUrl(req);
+    const emailOwner = findUserByEmailStmt.get(customerEmail) as UserRow | undefined;
+    const orderUserId = websiteUser?.id ?? emailOwner?.id ?? null;
+    const discordTag = `${discordUser.globalName} (@${discordUser.username})`.slice(0, 80);
+
+    let createdOrderId = 0;
+    let feedbackId = existingFeedback?.id || 0;
+    let claimId = 0;
+
+    runTransaction(() => {
+      if (feedbackMessageRaw.length >= 10 && feedbackRatingRaw >= 1 && feedbackRatingRaw <= 5) {
+        const fbRes = db
+          .prepare(`
+            INSERT INTO feedbacks (
+              discord_id, discord_username, discord_avatar, author_name, user_id,
+              rating, message, service, runtime, source, discord_message_id, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Free Bot Hosting', ?, 'free-hosting', '', ?)
+          `)
+          .run(discordUser.id, discordTag, discordUser.avatarUrl, discordUser.globalName, orderUserId, feedbackRatingRaw, feedbackMessageRaw, runtime, createdAt);
+        feedbackId = Number(fbRes.lastInsertRowid);
+      }
+
+      const ordRes = db
+        .prepare(`
+          INSERT INTO orders (
+            order_no, user_id, customer_name, customer_email, discord_username,
+            items_json, description, base_amount_inr, paise_tag, exact_amount_inr,
+            payment_method, crypto_coin, crypto_amount, crypto_address, crypto_rate_inr,
+            payram_payment_id, upi_uri, panel_username, panel_password_enc, public_base_url,
+            coupon_code, discount_inr, status, expires_at, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 'FREE_BOT', '', '', '', 0, '', '', ?, ?, ?, 'FREE-DISCORD', 0, 'PENDING_PAYMENT', ?, ?)
+        `)
+        .run(
+          orderNo,
+          orderUserId,
+          discordUser.globalName,
+          customerEmail,
+          discordTag,
+          JSON.stringify([freeItem]),
+          `Free Bot Hosting · ${serverName} (${runtime})`,
+          rawPanelUsername,
+          encryptedPanelPassword,
+          publicBaseUrl,
+          expiresAt,
+          createdAt,
+        );
+      createdOrderId = Number(ordRes.lastInsertRowid);
+
+      db.prepare(`
+        INSERT INTO client_invoices (
+          user_id, order_id, invoice_no, description, amount, currency,
+          method, status, reference, customer_name, customer_email, created_at
+        ) VALUES (?, ?, ?, ?, 0, 'INR', 'Free Discord Claim', 'PENDING', '', ?, ?, ?)
+      `).run(orderUserId, createdOrderId, invoiceNo, `Free Bot Hosting · ${serverName} (${runtime})`, discordUser.globalName, customerEmail, createdAt);
+
+      const claimRes = db
+        .prepare(`
+          INSERT INTO free_bot_claims (
+            discord_id, discord_username, discord_avatar, email, user_id, order_id,
+            runtime, server_name, panel_username, joined_guild, feedback_id, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          discordUser.id,
+          discordTag,
+          discordUser.avatarUrl,
+          customerEmail,
+          orderUserId,
+          createdOrderId,
+          runtime,
+          serverName,
+          rawPanelUsername,
+          joinedGuild ? 1 : 0,
+          feedbackId || null,
+          createdAt,
+        );
+      claimId = Number(claimRes.lastInsertRowid);
+    });
+
+    if (feedbackId && !existingFeedback) {
+      const fbRow = db
+        .prepare('SELECT id, discord_id, discord_username, discord_avatar, author_name, rating, message, service, runtime, source, created_at FROM feedbacks WHERE id = ?')
+        .get(feedbackId) as {
+        id: number; discord_id: string; discord_username: string; discord_avatar: string; author_name: string;
+        rating: number; message: string; service: string; runtime: string; source: string; created_at: string;
+      } | undefined;
+      if (fbRow) {
+        existingFeedback = fbRow;
+        void postFeedbackToDiscordChannel(fbRow.id, discordTag, discordUser.id, fbRow.rating, fbRow.message, `Free Bot Hosting (${runtime})`);
+        void postFeedbackToPurrlixAiSite({
+          discordId: discordUser.id,
+          discordUsername: discordUser.username,
+          authorName: discordUser.globalName,
+          email: customerEmail,
+          rating: fbRow.rating,
+          message: fbRow.message,
+          service: 'Bot Hosting',
+          runtime,
+        });
+      }
+    }
+
+    const fulfillment = await confirmAndFulfillOrder(
+      createdOrderId,
+      [`FREE-DISCORD-${discordUser.id}`],
+      'DISCORD_FREE_BOT',
+      `discord=${discordTag}; runtime=${runtime}`,
+    );
+
+    if (!fulfillment.ok || !fulfillment.order) {
+      db.prepare('DELETE FROM free_bot_claims WHERE id = ?').run(claimId);
+      db.prepare('DELETE FROM orders WHERE id = ?').run(createdOrderId);
+      res.status(500).json({ error: fulfillment.reason || 'Could not provision free bot server right now.' });
+      return;
+    }
+
+    const createdServer = db
+      .prepare('SELECT id, panel_username, address, node_name, panel_url, status FROM client_servers WHERE order_id = ? ORDER BY id DESC LIMIT 1')
+      .get(createdOrderId) as {
+      id: number; panel_username: string; address: string; node_name: string; panel_url: string; status: string;
+    } | undefined;
+
+    db.prepare('UPDATE free_bot_claims SET user_id = ?, server_id = ?, panel_username = ?, panel_url = ?, server_address = ? WHERE id = ?')
+      .run(
+        fulfillment.order.user_id ?? null,
+        createdServer?.id ?? null,
+        createdServer?.panel_username || rawPanelUsername,
+        createdServer?.panel_url || '',
+        createdServer?.address || '',
+        claimId,
+      );
+
+    // Issue Purrlix Client Area session automatically when Discord verified this email (so My Servers opens immediately)
+    let issuedToken: string | undefined;
+    let issuedUser: ReturnType<typeof publicUser> | undefined;
+    if (!websiteUser && discordUser.verified && fulfillment.order.user_id) {
+      const accountRow = db
+        .prepare(`
+          SELECT id, email, created_at AS createdAt, display_name AS name, avatar,
+            discord_name AS discordName, billing_email AS billingEmail, currency,
+            renewal_reminders AS renewalReminders, order_notifications AS orderNotifications,
+            two_factor AS twoFactor, is_admin AS isAdmin, email_verified AS emailVerified
+          FROM users WHERE id = ?
+        `)
+        .get(fulfillment.order.user_id) as UserRow | undefined;
+      if (accountRow) {
+        issuedToken = issueSession(req, res, accountRow.id);
+        issuedUser = publicUser(accountRow);
+      }
+    }
+
+    const freeCfg = getFreePanelConfig();
+    const defaultFreePanelUrl = freeCfg.url ? `${freeCfg.url}/` : (process.env['PANEL_URL'] || 'https://panel.purrlix.online/');
+    const orderPayload = await buildOrderCheckoutPayload(fulfillment.order, true);
+    res.status(201).json({
+      ok: true,
+      order: orderPayload,
+      claim: {
+        id: claimId,
+        runtime,
+        serverName,
+        orderNo: fulfillment.order.order_no,
+        address: createdServer?.address || '',
+        nodeName: createdServer?.node_name || '',
+        panelUrl: createdServer?.panel_url || defaultFreePanelUrl,
+        panelUsername: createdServer?.panel_username || rawPanelUsername,
+        status: createdServer?.status || 'Active',
+        createdAt,
+      },
+      feedback: existingFeedback ? serializeFeedbackRow(existingFeedback) : null,
+      ...(issuedUser && issuedToken ? { user: issuedUser, sessionToken: issuedToken } : {}),
+    });
+  } catch (err) {
+    if (err instanceof Error && /UNIQUE constraint failed: free_bot_claims\.discord_id/i.test(err.message)) {
+      res.status(409).json({ error: 'This Discord account has already created a free server. Only 1 free server per Discord account is allowed.' });
+      return;
+    }
+    throw err;
+  } finally {
+    activeFreeBotClaims.delete(discordUser.id);
+  }
+});
+
+app.get('/api/admin/free-claims', requireAdmin, async (_req, res) => {
+  await Promise.all([syncDiscordFeedbackChannel(false), syncExistingFreePanelClaims(false)]);
+  await syncBlacklistedGuildClaims(false);
+  const claims = db
+    .prepare(`
+      SELECT
+        c.*,
+        o.order_no,
+        o.status AS order_status,
+        cs.address AS server_address_live,
+        cs.node_name AS server_node,
+        cs.panel_url AS server_panel_url_live,
+        cs.panel_username AS server_panel_username,
+        cs.status AS server_status,
+        f.rating AS feedback_rating,
+        f.message AS feedback_message,
+        f.source AS feedback_source
+      FROM free_bot_claims c
+      LEFT JOIN orders o ON o.id = c.order_id
+      LEFT JOIN client_servers cs ON cs.id = c.server_id
+      LEFT JOIN feedbacks f ON f.id = c.feedback_id
+      ORDER BY c.id DESC
+      LIMIT 250
+    `)
+    .all() as Array<{
+    id: number;
+    discord_id: string;
+    discord_username: string;
+    discord_avatar: string;
+    email: string;
+    runtime: string;
+    server_name: string;
+    panel_username: string;
+    joined_guild: number;
+    panel_url: string;
+    server_address: string;
+    source: string;
+    is_blacklisted: number;
+    blacklist_reason: string;
+    claim_status: string;
+    created_at: string;
+    order_no: string | null;
+    order_status: string | null;
+    server_address_live: string | null;
+    server_node: string | null;
+    server_panel_url_live: string | null;
+    server_panel_username: string | null;
+    server_status: string | null;
+    feedback_rating: number | null;
+    feedback_message: string | null;
+    feedback_source: string | null;
+  }>;
+
+  const feedbacks = db
+    .prepare('SELECT id, discord_id, discord_username, discord_avatar, author_name, rating, message, service, runtime, source, created_at FROM feedbacks ORDER BY id DESC LIMIT 100')
+    .all() as Array<{
+    id: number; discord_id: string; discord_username: string; discord_avatar: string; author_name: string;
+    rating: number; message: string; service: string; runtime: string; source: string; created_at: string;
+  }>;
+
+  res.json({
+    claims: claims.map((c) => ({
+      id: c.id,
+      discordId: c.discord_id,
+      discordUsername: c.discord_username,
+      discordAvatar: c.discord_avatar,
+      email: c.email,
+      runtime: c.runtime,
+      serverName: c.server_name,
+      orderNo: c.order_no || (c.source === 'discord_bot_panel' ? 'Discord Bot Claim' : ''),
+      orderStatus: c.order_status || (c.source === 'discord_bot_panel' ? 'ACTIVE' : ''),
+      serverAddress: c.server_address_live || c.server_address || '',
+      serverNode: c.server_node || '',
+      panelUrl: c.server_panel_url_live || c.panel_url || '',
+      panelUsername: c.server_panel_username || c.panel_username || '',
+      serverStatus: c.is_blacklisted
+        ? 'Blacklisted · Server Deleted'
+        : (c.server_status || c.claim_status || (c.source === 'discord_bot_panel' ? 'Active' : 'Provisioning')),
+      isBlacklisted: Boolean(c.is_blacklisted),
+      blacklistReason: c.blacklist_reason || '',
+      joinedGuild: Boolean(c.joined_guild),
+      feedbackRating: c.feedback_rating ?? null,
+      feedbackMessage: c.feedback_message || '',
+      feedbackSource: c.feedback_source || '',
+      createdAt: c.created_at,
+    })),
+    feedbacks: feedbacks.map(serializeFeedbackRow),
+  });
+});
+
+app.post('/api/admin/free-claims/:id/blacklist', sameOrigin, requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'Invalid free claim ID.' });
+    return;
+  }
+  const claim = db.prepare('SELECT * FROM free_bot_claims WHERE id = ?').get(id) as {
+    id: number; discord_id: string; discord_username: string; discord_avatar: string; email: string;
+  } | undefined;
+  if (!claim) {
+    res.status(404).json({ error: 'Free claim record not found.' });
+    return;
+  }
+
+  const reason = typeof req.body?.reason === 'string' && req.body.reason.trim()
+    ? req.body.reason.trim().slice(0, 180)
+    : 'Violated Purrlix Bot Hosting Rules';
+
+  const result = await applyBlacklistAndDeleteServers(claim.discord_id, {
+    email: claim.email,
+    discordUsername: claim.discord_username,
+    discordAvatar: claim.discord_avatar,
+    reason,
+    assignRole: true,
+  });
+
+  res.json({
+    ok: true,
+    deletedServersCount: result.deletedCount,
+    discordRoleAssigned: result.roleAssigned,
+    reason,
+  });
+});
+
+app.delete('/api/admin/feedback/:id', sameOrigin, requireAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'Invalid feedback ID.' });
+    return;
+  }
+  runTransaction(() => {
+    db.prepare('UPDATE free_bot_claims SET feedback_id = NULL WHERE feedback_id = ?').run(id);
+    db.prepare('DELETE FROM feedbacks WHERE id = ?').run(id);
+  });
+  res.json({ ok: true });
+});
+
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'API route not found.' });
 });
@@ -4108,4 +6199,11 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
 
 app.listen(port, '0.0.0.0', () => {
   console.log(`Purrlix ${apiOnly ? 'auth & billing API' : 'site and billing API'} listening on port ${port}`);
+  setTimeout(() => {
+    void syncExistingFreePanelClaims(false).then(() => syncBlacklistedGuildClaims(false));
+  }, 4_000);
+  setInterval(() => {
+    void syncExistingFreePanelClaims(false).then(() => syncBlacklistedGuildClaims(false));
+  }, 5 * 60 * 1000);
 });
+
