@@ -112,6 +112,40 @@ textarea:focus-visible {
   z-index: 50;
 }
 
+.snow-fab {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 55;
+  height: 38px;
+  padding: 0 13px;
+  border: 1px solid rgba(167, 139, 250, 0.3);
+  border-radius: 12px;
+  background: rgba(11, 14, 21, 0.88);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  color: #ddd6fe;
+  font: 600 12px/1 var(--font-body);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  transition: transform 0.16s var(--ease), border-color 0.16s var(--ease), background-color 0.16s var(--ease), color 0.16s var(--ease);
+}
+
+.snow-fab:hover {
+  transform: translateY(-2px);
+  color: #fff;
+  border-color: rgba(196, 181, 253, 0.52);
+  background: rgba(20, 22, 36, 0.94);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.56), 0 0 24px rgba(124, 92, 255, 0.22);
+}
+
+.snow-fab:not(.is-on) {
+  color: var(--muted);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
 /* Smooth Scroll Reveal */
 [data-reveal] {
   opacity: 0;

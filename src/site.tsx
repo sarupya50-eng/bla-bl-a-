@@ -6,7 +6,7 @@ import {
   FileCode2, FileText, Globe2, Headphones, Home as HomeIcon, KeyRound, Layers3, Lock,
   LogOut, MapPin, Menu, MessageSquare, Minus, Network, Package, PanelTop, Pencil,
   Plus, PlusCircle, RefreshCw, Search, Server, Settings2, Shield, ShieldAlert,
-  ShoppingCart, Sparkles, Star, Tag, Ticket, Trash2, Upload, UserCheck,
+  ShoppingCart, Snowflake, Sparkles, Star, Tag, Ticket, Trash2, Upload, UserCheck,
   UserRound, X, Zap,
 } from 'lucide-react';
 import {
@@ -4341,6 +4341,10 @@ export function PurrlixSite() {
     const saved = localStorage.getItem('purrlix-currency');
     return currencyOptions.find((option) => option.code === saved)?.code ?? 'USD';
   });
+  const [snowEnabled, setSnowEnabled] = useState<boolean>(() => {
+    try { return localStorage.getItem('purrlix-snowfall') !== 'off'; }
+    catch { return true; }
+  });
   const [loading, setLoading] = useState(true);
   const [cart, setCart] = useState<CartLine[]>(() => {
     try { return (JSON.parse(localStorage.getItem('purrlix-cart-v1') ?? '[]') as CartLine[]).filter((item) => item.service.toLowerCase().includes('bot')); }
@@ -4437,6 +4441,7 @@ export function PurrlixSite() {
 
   useEffect(() => { try { localStorage.setItem('purrlix-cart-v1', JSON.stringify(cart)); } catch { /* ignore */ } }, [cart]);
   useEffect(() => { try { localStorage.setItem('purrlix-currency', displayCurrency); } catch { /* ignore */ } }, [displayCurrency]);
+  useEffect(() => { try { localStorage.setItem('purrlix-snowfall', snowEnabled ? 'on' : 'off'); } catch { /* ignore */ } }, [snowEnabled]);
   useEffect(() => {
     const onShortcut = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setPaletteOpen((open) => !open); }
@@ -4521,7 +4526,7 @@ export function PurrlixSite() {
 
   return (
     <div className="site-shell">
-      <SnowfallCanvas />
+      {snowEnabled && <SnowfallCanvas />}
       <div className={loading ? 'loader active' : 'loader'} aria-hidden={!loading}>
         <div className="loader-logo"><img src="./purrlix-logo.png" alt="" /></div>
         <span>PURRLIX</span>
@@ -4542,6 +4547,15 @@ export function PurrlixSite() {
         {content}
       </main>
       <Footer navigate={navigate} isAdmin={Boolean(authUser?.isAdmin)} />
+      <button
+        type="button"
+        className={`snow-fab${snowEnabled ? ' is-on' : ''}`}
+        aria-pressed={snowEnabled}
+        onClick={() => setSnowEnabled((prev) => !prev)}
+      >
+        <Snowflake size={14} />
+        <span>{snowEnabled ? 'Hide Snowfall' : 'Show Snowfall'}</span>
+      </button>
       <CartDrawer
         open={cartOpen}
         lines={cart}
