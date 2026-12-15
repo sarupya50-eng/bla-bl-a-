@@ -19,9 +19,6 @@ import mcCherryImg from './assets/images/mc_bg_cherry_village_1797267711411.jpg'
 import mcJungleImg from './assets/images/mc_bg_emerald_jungle_1797267710764.jpg';
 import mcObsidianImg from './assets/images/mc_bg_obsidian_citadel_1797267713163.jpg';
 import minecraftWorldImg from './assets/images/service_minecraft_world_1797266166423.jpg';
-import workloadMcImg from './assets/images/workload_mc_v3_1797268949322.jpg';
-import workloadVpsImg from './assets/images/workload_vps_v3_1797268950772.jpg';
-import workloadBotsImg from './assets/images/workload_bots_v3_1797268950070.jpg';
 
 const DISCORD = 'https://discord.gg/2D8Q9WTzTT';
 const FREE_DISCORD_INVITE = 'https://discord.gg/AgUQrhjzvr';
@@ -993,12 +990,23 @@ function MinecraftSceneBackdrop() {
   );
 }
 
+function ServiceAmbientBackdrop({ variant }: { variant: 'vps' | 'bots' | 'free' | 'feedback' }) {
+  return (
+    <div className={`service-ambient service-ambient-${variant}`} aria-hidden="true">
+      <div className="service-ambient-grid" />
+      <div className="service-ambient-glow" />
+      <div className="service-ambient-rings" />
+    </div>
+  );
+}
+
 function Hero({ navigate, displayCurrency }: { navigate: (v: View) => void; displayCurrency: DisplayCurrency }) {
-  const [previewTab, setPreviewTab] = useState<'minecraft' | 'vps' | 'bots'>('minecraft');
+  const [previewTab, setPreviewTab] = useState<'minecraft' | 'vps' | 'bots' | 'free'>('minecraft');
 
   const mcStart = money(displayCurrency, convertAmount(minecraftPriceInr(0.99, 50), 'INR', displayCurrency));
   const vpsStart = money(displayCurrency, convertAmount(550, 'INR', displayCurrency));
   const botStart = money(displayCurrency, convertAmount(59, 'INR', displayCurrency));
+  const freePrice = money(displayCurrency, 0);
 
   const specsMap = {
     minecraft: {
@@ -1007,6 +1015,7 @@ function Hero({ navigate, displayCurrency }: { navigate: (v: View) => void; disp
       title: 'Budget, Performance & Deluxe Nodes',
       subtitle: 'High-TPS Java & Bedrock worlds with 6-hour backups & free subdomain.',
       price: mcStart,
+      priceSuffix: '/mo',
       cta: 'Configure Minecraft',
       regions: ['Ghaziabad, India', 'Noida, India', 'USA', 'Netherlands'],
       stats: [
@@ -1028,6 +1037,7 @@ function Hero({ navigate, displayCurrency }: { navigate: (v: View) => void; disp
       title: 'Dedicated Mumbai, India & USA Nodes',
       subtitle: 'Full root access KVM virtual servers on Intel Xeon Gold 6138 & Platinum 8160.',
       price: vpsStart,
+      priceSuffix: '/mo',
       cta: 'Configure Cloud VPS',
       regions: ['Mumbai, India', 'India', 'USA'],
       stats: [
@@ -1044,6 +1054,7 @@ function Hero({ navigate, displayCurrency }: { navigate: (v: View) => void; disp
       title: 'Multi-Runtime 24/7 Containers',
       subtitle: 'Auto-creates right after UPI or Crypto confirmation across 5 runtimes.',
       price: botStart,
+      priceSuffix: '/mo',
       cta: 'Deploy Discord Bot',
       regions: ['America'],
       stats: [
@@ -1053,6 +1064,23 @@ function Hero({ navigate, displayCurrency }: { navigate: (v: View) => void; disp
         ['DEPLOYMENT', 'Instant Auto-Setup'],
       ],
       chips: <IntelLogo size={16} />,
+    },
+    free: {
+      view: 'free' as View,
+      badge: 'FREE BOT HOSTING',
+      title: 'Free 1 GB Discord Bot Container',
+      subtitle: 'Sign in with Discord, accept the hosting rules, and launch a Node.js or Python bot at zero cost.',
+      price: freePrice,
+      priceSuffix: ' · free',
+      cta: 'Launch Free Bot',
+      regions: ['America'],
+      stats: [
+        ['MEMORY', '1 GB Dedicated RAM'],
+        ['RUNTIMES', 'Node.js & Python'],
+        ['LIMIT', '1 Server / Discord'],
+        ['ACCESS', 'Discord OAuth Login'],
+      ],
+      chips: <DiscordBotLogo size={18} tone="white" />,
     },
   }[previewTab];
 
@@ -1067,7 +1095,7 @@ function Hero({ navigate, displayCurrency }: { navigate: (v: View) => void; disp
             <span className="fire-text">Minecraft &amp; Cloud</span> Servers
           </h1>
           <p className="hero-lede">
-            Lag-free Minecraft worlds, KVM Cloud VPS, and 24/7 Discord bot hosting on AMD Ryzen, AMD EPYC, and Intel Xeon nodes with NVMe storage and DDoS protection across India, USA, and Europe.
+            Lag-free Minecraft worlds, KVM Cloud VPS, and 24/7 paid or free Discord bot hosting on AMD Ryzen, AMD EPYC, and Intel Xeon nodes with NVMe storage and DDoS protection.
           </p>
           <div className="hero-actions">
             <button
@@ -1076,6 +1104,13 @@ function Hero({ navigate, displayCurrency }: { navigate: (v: View) => void; disp
               onClick={() => document.getElementById('services')?.scrollIntoView({ behavior: 'smooth' })}
             >
               Get started <ArrowRight size={16} />
+            </button>
+            <button
+              type="button"
+              className="button button-outline button-large"
+              onClick={() => navigate('free')}
+            >
+              <Sparkles size={15} /> Free Bot Hosting
             </button>
             <a
               className="button button-outline button-large"
@@ -1093,12 +1128,12 @@ function Hero({ navigate, displayCurrency }: { navigate: (v: View) => void; disp
             <span className="hero-meta-sep">·</span>
             <span className="hero-hw-item"><MinecraftLogo size={17} /> Minecraft</span>
             <span className="hero-meta-sep">·</span>
-            <span className="hero-hw-item"><DiscordBotLogo size={15} /> Discord Bots</span>
+            <span className="hero-hw-item"><DiscordBotLogo size={15} /> Paid &amp; Free Bots</span>
           </div>
         </div>
 
         <div className="hero-workbench" aria-label="Interactive infrastructure preview">
-          <div className="hero-wb-tabs" role="tablist" aria-label="Preview platform">
+          <div className="hero-wb-tabs hero-wb-tabs-4" role="tablist" aria-label="Preview platform">
             <button
               type="button"
               role="tab"
@@ -1106,7 +1141,7 @@ function Hero({ navigate, displayCurrency }: { navigate: (v: View) => void; disp
               className={previewTab === 'minecraft' ? 'active' : ''}
               onClick={() => setPreviewTab('minecraft')}
             >
-              <MinecraftLogo size={16} /> Minecraft
+              <MinecraftLogo size={15} /> Minecraft
             </button>
             <button
               type="button"
@@ -1115,7 +1150,7 @@ function Hero({ navigate, displayCurrency }: { navigate: (v: View) => void; disp
               className={previewTab === 'vps' ? 'active' : ''}
               onClick={() => setPreviewTab('vps')}
             >
-              <Server size={15} /> Cloud VPS
+              <Server size={14} /> VPS
             </button>
             <button
               type="button"
@@ -1124,7 +1159,16 @@ function Hero({ navigate, displayCurrency }: { navigate: (v: View) => void; disp
               className={previewTab === 'bots' ? 'active' : ''}
               onClick={() => setPreviewTab('bots')}
             >
-              <DiscordBotLogo size={15} tone={previewTab === 'bots' ? 'white' : 'brand'} /> Bots
+              <DiscordBotLogo size={14} tone={previewTab === 'bots' ? 'white' : 'brand'} /> Bots
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={previewTab === 'free'}
+              className={previewTab === 'free' ? 'active' : ''}
+              onClick={() => setPreviewTab('free')}
+            >
+              <Sparkles size={14} /> Free 1 GB
             </button>
           </div>
 
@@ -1161,8 +1205,8 @@ function Hero({ navigate, displayCurrency }: { navigate: (v: View) => void; disp
 
             <div className="hero-wb-foot">
               <div className="hero-wb-price">
-                <small>STARTING AT</small>
-                <strong>{specsMap.price}<span>/mo</span></strong>
+                <small>{previewTab === 'free' ? 'FREE FOREVER TIER' : 'STARTING AT'}</small>
+                <strong>{specsMap.price}<span>{specsMap.priceSuffix}</span></strong>
               </div>
               <button
                 type="button"
@@ -1189,6 +1233,7 @@ function Home({ navigate, displayCurrency }: { navigate: (v: View) => void; disp
   const mcStart = money(displayCurrency, convertAmount(minecraftPriceInr(0.99, 50), 'INR', displayCurrency));
   const vpsStart = money(displayCurrency, convertAmount(550, 'INR', displayCurrency));
   const botStart = money(displayCurrency, convertAmount(59, 'INR', displayCurrency));
+  const freePrice = money(displayCurrency, 0);
 
   return (
     <>
@@ -1203,14 +1248,33 @@ function Home({ navigate, displayCurrency }: { navigate: (v: View) => void; disp
           />
         </div>
 
-        <div className="showcase-grid">
+        <div className="showcase-grid showcase-grid-4">
           <button type="button" className="showcase-card" data-reveal style={{ '--reveal-delay': '0ms' } as CSSProperties} onClick={() => navigate('minecraft')}>
-            <div className="showcase-media">
-              <img
-                src={workloadMcImg}
-                alt="Floating voxel sky citadel illuminated by purple nether crystal spires and lanterns"
-                referrerPolicy="no-referrer"
-              />
+            <div className="workload-visual workload-visual-mc" aria-hidden="true">
+              <div className="wv-grid-bg" />
+              <div className="wv-top-row">
+                <span className="wv-tag">JAVA &amp; BEDROCK</span>
+                <span className="wv-tag-right">6H BACKUPS</span>
+              </div>
+              <div className="wv-center-stage">
+                <div className="wv-emblem wv-emblem-mc">
+                  <MinecraftLogo size={34} />
+                </div>
+                <div className="wv-voxel-bars">
+                  <span><b>BUDGET</b> Xeon E5-2697 v4</span>
+                  <span><b>PERF</b> EPYC 7K62</span>
+                  <span><b>DELUXE</b> Top-end Ryzen</span>
+                </div>
+              </div>
+              <div className="wv-bottom-strip">
+                <IntelLogo size={14} />
+                <AmdLogo size={14} />
+                <span className="wv-flags">
+                  <LocationFlag place="India" />
+                  <LocationFlag place="USA" />
+                  <LocationFlag place="Netherlands" />
+                </span>
+              </div>
             </div>
             <div className="showcase-body">
               <div className="showcase-head">
@@ -1236,13 +1300,33 @@ function Home({ navigate, displayCurrency }: { navigate: (v: View) => void; disp
             </div>
           </button>
 
-          <button type="button" className="showcase-card" data-reveal style={{ '--reveal-delay': '90ms' } as CSSProperties} onClick={() => navigate('vps')}>
-            <div className="showcase-media">
-              <img
-                src={workloadVpsImg}
-                alt="Close-up of anodized obsidian enterprise server blades with glowing purple and cyan fiber-optic lines"
-                referrerPolicy="no-referrer"
-              />
+          <button type="button" className="showcase-card" data-reveal style={{ '--reveal-delay': '70ms' } as CSSProperties} onClick={() => navigate('vps')}>
+            <div className="workload-visual workload-visual-vps" aria-hidden="true">
+              <div className="wv-grid-bg" />
+              <div className="wv-top-row">
+                <span className="wv-tag">KVM VIRTUALIZATION</span>
+                <span className="wv-tag-right">1 GBPS PORT</span>
+              </div>
+              <div className="wv-rack">
+                <div className="wv-blade">
+                  <span>MUMBAI PREMIUM</span>
+                  <b>Xeon Gold 6138 · 12–64 GB</b>
+                  <i style={{ width: '92%' }} />
+                </div>
+                <div className="wv-blade">
+                  <span>INDIA &amp; USA BUDGET</span>
+                  <b>Xeon v2 / Platinum 8160</b>
+                  <i style={{ width: '76%' }} />
+                </div>
+              </div>
+              <div className="wv-bottom-strip">
+                <IntelLogo size={14} />
+                <span className="wv-mono-chip">NVMe RAID · Full Root</span>
+                <span className="wv-flags">
+                  <LocationFlag place="Mumbai, India" />
+                  <LocationFlag place="USA" />
+                </span>
+              </div>
             </div>
             <div className="showcase-body">
               <div className="showcase-head">
@@ -1268,13 +1352,25 @@ function Home({ navigate, displayCurrency }: { navigate: (v: View) => void; disp
             </div>
           </button>
 
-          <button type="button" className="showcase-card" data-reveal style={{ '--reveal-delay': '180ms' } as CSSProperties} onClick={() => navigate('bots')}>
-            <div className="showcase-media">
-              <img
-                src={workloadBotsImg}
-                alt="3D glassmorphic dark obsidian bot core surrounded by glowing violet orbital rings"
-                referrerPolicy="no-referrer"
-              />
+          <button type="button" className="showcase-card" data-reveal style={{ '--reveal-delay': '140ms' } as CSSProperties} onClick={() => navigate('bots')}>
+            <div className="workload-visual workload-visual-bots" aria-hidden="true">
+              <div className="wv-grid-bg" />
+              <div className="wv-top-row">
+                <span className="wv-tag">5 RUNTIMES</span>
+                <span className="wv-tag-right">AUTO-DEPLOY</span>
+              </div>
+              <div className="wv-runtime-row">
+                <span className="wv-rt"><RuntimeLogo runtime="Node.js" size={20} /><small>Node</small></span>
+                <span className="wv-rt"><RuntimeLogo runtime="Python" size={20} /><small>Python</small></span>
+                <span className="wv-rt"><RuntimeLogo runtime="Java" size={20} /><small>Java</small></span>
+                <span className="wv-rt"><RuntimeLogo runtime="Go" size={20} /><small>Go</small></span>
+                <span className="wv-rt"><RuntimeLogo runtime="Bun" size={20} /><small>Bun</small></span>
+              </div>
+              <div className="wv-bottom-strip">
+                <IntelLogo size={14} />
+                <span className="wv-mono-chip">America · 4–32 GB RAM</span>
+                <span className="wv-flags"><LocationFlag place="America" /></span>
+              </div>
             </div>
             <div className="showcase-body">
               <div className="showcase-head">
@@ -1299,18 +1395,49 @@ function Home({ navigate, displayCurrency }: { navigate: (v: View) => void; disp
               </div>
             </div>
           </button>
-        </div>
 
-        <div className="free-callout-bar" data-reveal>
-          <div className="free-callout-left">
-            <span className="free-callout-badge"><Sparkles size={14} /> FREE TIER</span>
-            <div>
-              <strong>Free Discord Bot Hosting</strong>
-              <small>Verify your Discord account, accept the hosting rules, and deploy a 1 GB Node.js or Python container at zero cost.</small>
+          <button type="button" className="showcase-card showcase-card-free" data-reveal style={{ '--reveal-delay': '210ms' } as CSSProperties} onClick={() => navigate('free')}>
+            <div className="workload-visual workload-visual-free" aria-hidden="true">
+              <div className="wv-grid-bg" />
+              <div className="wv-top-row">
+                <span className="wv-tag">FREE FOREVER TIER</span>
+                <span className="wv-tag-right">DISCORD OAUTH</span>
+              </div>
+              <div className="wv-free-flow">
+                <span className="wv-emblem wv-emblem-discord"><DiscordBotLogo size={26} tone="white" /></span>
+                <span className="wv-flow-arrow"><ArrowRight size={15} /></span>
+                <div className="wv-free-pill-pair">
+                  <span><RuntimeLogo runtime="Node.js" size={18} /> Node.js</span>
+                  <span><RuntimeLogo runtime="Python" size={18} /> Python</span>
+                </div>
+              </div>
+              <div className="wv-bottom-strip">
+                <span className="wv-mono-chip">1 GB RAM · 1 Server / Discord</span>
+                <span className="wv-flags"><LocationFlag place="America" /></span>
+              </div>
             </div>
-          </div>
-          <button type="button" className="button button-fire" onClick={() => navigate('free')}>
-            Open Free Bot Launcher <ArrowRight size={15} />
+            <div className="showcase-body">
+              <div className="showcase-head">
+                <span className="showcase-icon showcase-icon-free"><Sparkles size={20} /></span>
+                <div>
+                  <span className="showcase-sub">FREE BOT TIER</span>
+                  <h3>Free Bot Hosting</h3>
+                </div>
+              </div>
+              <p>Sign in with Discord, agree to the hosting rules, and launch a 1 GB RAM Node.js or Python container at zero cost.</p>
+              <ul className="showcase-specs">
+                <li><Check size={14} /> 1 GB dedicated RAM · Free tier</li>
+                <li><Check size={14} /> Node.js &amp; Python containers</li>
+                <li><Check size={14} /> Verified Discord OAuth launcher</li>
+              </ul>
+              <div className="showcase-foot">
+                <div className="showcase-price">
+                  <small>ZERO COST</small>
+                  <strong>{freePrice}<span> · free</span></strong>
+                </div>
+                <span className="showcase-cta">Launch Free Bot <ArrowRight size={15} /></span>
+              </div>
+            </div>
           </button>
         </div>
       </section>
@@ -3336,6 +3463,7 @@ function VpsPage({ displayCurrency }: { displayCurrency: DisplayCurrency }) {
         title={<>Dedicated compute,<br /><span className="fire-text">step by step.</span></>}
         copy="Select your VPS class and region first, then continue to view memory, core count, and NVMe storage tiers."
         badges={[cpuLabel, budget ? '200 Mbps – 1 Gbps' : '1 Gbps Network', 'Order via Discord']}
+        backdrop={<ServiceAmbientBackdrop variant="vps" />}
       />
 
       <section className="page-width section-compact" style={{ paddingBottom: 64 }}>
@@ -3732,6 +3860,7 @@ function BotsPage({
           title={<>Your bot’s first home.<br /><span className="fire-text">Free 1 GB RAM.</span></>}
           copy="Follow the three guided steps below: connect Discord, accept the Bot Hosting Rules, and launch your 1 GB container."
           badges={['1 GB RAM · Free', 'Node.js & Python Only', '1 Server Per Discord']}
+          backdrop={<ServiceAmbientBackdrop variant="free" />}
         />
         <section className="page-width section-compact" style={{ paddingBottom: 64 }}>
           {!isBlacklisted && !activeClaim && (
@@ -4008,9 +4137,21 @@ function BotsPage({
         title={<>Bots built to<br /><span className="fire-text">stay online.</span></>}
         copy="First pick your bot language runtime, then continue to compare memory & CPU allocations and auto-deploy instantly after checkout."
         badges={['America · Intel Platinum 8160', '5 Supported Runtimes', 'Instant Auto-Provision']}
+        backdrop={<ServiceAmbientBackdrop variant="bots" />}
       />
 
       <section className="page-width section-compact" style={{ paddingBottom: 64 }}>
+        {onNavigate && (
+          <div className="bot-tier-banner">
+            <div>
+              <strong>Looking for Free 1 GB Bot Hosting?</strong>
+              <span>Verify your Discord account to launch a free Node.js or Python container at ₹0 / $0.</span>
+            </div>
+            <button type="button" className="button button-outline" onClick={() => onNavigate('free')}>
+              <Sparkles size={15} /> Switch to Free Bot Hosting <ArrowRight size={14} />
+            </button>
+          </div>
+        )}
         <Stepper steps={['Choose Runtime', 'Select Plan']} current={paidStep} onStepClick={(s) => setPaidStep(s as 1 | 2)} />
 
         {paidStep === 1 ? (
@@ -4188,6 +4329,7 @@ function FeedbackPage({ authUser, onNavigate }: { authUser: AuthUser | null; onN
           `${totalCount} verified reviews`,
           discordSyncActive ? 'Discord #feedback live sync' : 'Community feed',
         ]}
+        backdrop={<ServiceAmbientBackdrop variant="feedback" />}
       />
       <section className="section section-compact page-width" style={{ paddingBottom: 64 }}>
         <div className="px-feedback-layout">
@@ -4512,7 +4654,7 @@ export function PurrlixSite() {
     if (setPasswordParams) return <SetPasswordPage email={setPasswordParams.email} token={setPasswordParams.token} onCompleted={(user) => { setAuthUser(user); setSetPasswordParams(null); navigate('account'); }} onBackToLogin={() => navigate('login')} />;
     if (view === 'minecraft') return <MinecraftPage displayCurrency={displayCurrency} />;
     if (view === 'vps') return <VpsPage displayCurrency={displayCurrency} />;
-    if (view === 'bots') return <BotsPage addToCart={addToCart} checkout={checkoutSelection} displayCurrency={displayCurrency} />;
+    if (view === 'bots') return <BotsPage addToCart={addToCart} checkout={checkoutSelection} displayCurrency={displayCurrency} onNavigate={navigate} />;
     if (view === 'free') return <BotsPage freeOnly addToCart={addToCart} checkout={checkoutSelection} displayCurrency={displayCurrency} authUser={authUser} onAuthenticated={(user) => setAuthUser(user)} onNavigate={navigate} />;
     if (view === 'feedback') return <FeedbackPage authUser={authUser} onNavigate={navigate} />;
     if (view === 'track-order') return <TrackOrderPage initialOrderNo={trackOrderId} onResumePayment={openPayLink} onBrowsePlans={() => navigate('home')} />;
@@ -4526,6 +4668,11 @@ export function PurrlixSite() {
 
   return (
     <div className="site-shell">
+      <div className="ambient-canvas" aria-hidden="true">
+        <div className="ambient-aurora-top" />
+        <div className="ambient-aurora-mid" />
+        <div className="ambient-grid-mesh" />
+      </div>
       {snowEnabled && <SnowfallCanvas />}
       <div className={loading ? 'loader active' : 'loader'} aria-hidden={!loading}>
         <div className="loader-logo"><img src="./purrlix-logo.png" alt="" /></div>
